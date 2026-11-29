@@ -46,6 +46,8 @@ async function run(op, info) {
     if (res) S.pageKey = key(res);
     if (op.t === 'delPage') { S.view = 'home'; S.pageKey = null; }
     if (op.t === 'addPage' && res) op.info.label = label(res), op.info.title = op.v;
+    const DELMSG = { del: '項目を削除しました', dels: (op.idx || []).length + '件を削除しました', delPage: 'ページを削除しました', delInline: '簡易表を削除しました', delFig: '図・表を削除しました' };
+    if (DELMSG[op.t]) toast(DELMSG[op.t], { label: '元に戻す', fn: undo });
   } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   busy(false); render();
 }

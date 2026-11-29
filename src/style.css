@@ -255,3 +255,19 @@ table.ted .tv{padding:6px;min-height:40px;white-space:pre-wrap;font-size:15px;cu
 .ckbtn.ex{padding:0 14px;color:var(--ink);border-color:var(--line);background:var(--paper)}
 .card.flash{outline:3px solid var(--pri);outline-offset:2px}
 .err{color:var(--hi-tx);background:var(--hi-bg);border-radius:10px;padding:10px 12px;font-size:14px}
+/* 検索・置換／保存前チェック */
+.fdl{padding:0}
+.fdh{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-top:1px solid var(--line)}
+.fdh:first-child{border-top:0}
+.fdh.warn{background:var(--md-bg)}
+.fdc{display:flex;align-items:center;min-height:44px}.fdc input{width:22px;height:22px}
+.fdt{flex:1;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb0,.fb1{font-size:14px;padding:3px 6px;border-radius:6px;margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb0{background:var(--hi-bg);color:var(--hi-tx);text-decoration:line-through}.fb1{background:var(--ok-bg);color:var(--ok-tx);font-weight:700}
+mark.q{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
+.fb0 mark.q{text-decoration:line-through}
+.psi{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}.psi>div{flex:1;min-width:0}
+.toast.act{pointer-events:auto;display:flex;gap:12px;align-items:center}
+.toast .tbtn{background:#fff;color:var(--ink);border:0;border-radius:8px;padding:8px 12px;font-weight:700;min-height:40px}
+.pschk{padding:8px 12px;border-radius:10px;margin-bottom:10px;font-size:14px;font-weight:700}
+.pschk.ok{background:var(--ok-bg);color:var(--ok-tx)}.pschk.ng{background:var(--md-bg);color:var(--md-tx)}

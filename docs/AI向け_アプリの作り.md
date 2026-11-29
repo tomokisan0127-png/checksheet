@@ -55,7 +55,7 @@ docs/AI向け_アプリの作り.md ← この説明書
 
 | ファイル | 中身 |
 |---|---|
-| 00_core.js | 状態 `S`、共通の小さい関数（`$`, `esc`, `toast`, `busy`, `tick`） |
+| 00_core.js | 状態 `S`、共通の小さい関数（`$`, `esc`, `toast`, `busy`, `tick`）。`toast(m, {label, fn})` でボタン付き（削除直後の「元に戻す」など） |
 | 01_dialog.js | `modal()`, `ask()`, `fld()`（ダイアログ。`fld(label, name, value, multiline)` の input の id は `f_<name>`） |
 | 02_file.js | Excel の読み込み（`openFile`）、`rebuild()`（元ファイル＋操作ログから作り直す） |
 | 03_ops.js | **操作ログ**：`key(p)`, `pageByKey(k)`, `label(p)`, `run(op, info)`, `apply(op, replay)`, `undo()` |
@@ -69,6 +69,7 @@ docs/AI向け_アプリの作り.md ← この説明書
 | 11_fig.js | 図・表エディタ（キャンバスで描いて画像にし、ページに貼る） |
 | 12_export.js | AI に渡す（Markdown／JSON／CSV にして共有・コピー・保存） |
 | 13_save.js | Excel に保存（文書番号・改訂履歴・ダウンロード）と変更の種類の一覧 `revEntries()` |
+| 13a_tools.js | 全ページの検索・置換（`openFind`／`renderFind`）、保存前チェック（`preSaveIssues`／`preSaveCheck`）、前回の続きから再開（`rememberPlace`／`restorePlace`）、項目へ飛ぶ `jumpTo(k, i, back)` |
 | 14_boot.js | 起動・ボタンの割り当て |
 
 ## 4. 全体の仕組み
@@ -149,13 +150,18 @@ Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
 | `file:<id>` | `{orig: ArrayBuffer, fileName}` 元の Excel |
 | `ops:<id>` | 操作ログ（JSON にできる形） |
 | `fig:<id>` | 図・表エディタの元データ |
+| `prev:<id>` | 1つ前の版（Excel保存の直前の `{orig, fileName, ops, doc, at}`）。「前の版に戻す」で今の状態と入れ替える |
+
+- localStorage：`last:<id>` に最後に見ていたページ `{k, m, y}`（ページキー・表示モード・スクロール位置）。起動・切り替え時に `restorePlace()` で開く。
 
 - 複数のキーを書くときは `DB.putMany([[key, value], …])`（1回の書き込みにまとめる。value が undefined なら削除）。
 - `persistOps()` は呼んだ時点の id と ops を控えて少し後に書く。ほかのチェックシートを開く・取り込む前には `flushPersist()` で書き終える。
 
 ## 6. 画面（S.view）
 
-`start`（最初）, `home`（ページ一覧）, `page`（ページ。S.mode = items／grid／preview）, `ai`（文章・内容チェック）, `order`（ページの並べ替え）, `tidy`（そろえる）, `fig`（図・表エディタ）, `export`（AIに渡す）。
+`start`（最初）, `home`（ページ一覧）, `page`（ページ。S.mode = items／grid／preview）, `ai`（文章・内容チェック）, `order`（ページの並べ替え）, `tidy`（そろえる）, `fig`（図・表エディタ）, `export`（AIに渡す）, `find`（検索・置換）。
+- 置換は `ai` op（kind「文言修正」）1つにまとめるので、元に戻す1回で全部戻る。数字・単位が変わる置換（`toks` が変わる）と空になる置換は、最初はチェックを外す。
+- 保存ボタン → `preSaveCheck()`（□□ の残り・数字や単位が変わった項目・ページ番号の重なり）→ 保存画面。保存画面の「保存する」は、変更理由／変更内容の空欄や文書番号を更新しない設定のとき、1回だけ止めて知らせる。
 `render()` が S.view を見て描き分ける。戻るボタンは `#back`、下の固定バーは `#cnt`（変更件数）と `#saveBtn`。
 
 ## 7. AI 機能の作り（05_check.js）
@@ -166,6 +172,7 @@ Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
 - 守らせるルール：数字・品番・図面番号・ねじサイズ・単位は変えない／書かれていない作業や数値を足さない／分からない数値は「□□」。
 - 読み込み（`parseAi`）は、コードブロックや文字列の中の改行が混じっても読めるようにしている。
 - 数字・品番が変わった案は「要確認」として最初はチェックを外す。
+- text／both では「全項目を返す」よう頼んでいるので、返事に無かった項目は `A.miss` に入れて「○件ありませんでした」と出す（黙って捨てない）。
 
 ## 8. テストのしかた
 

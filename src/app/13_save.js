@@ -17,10 +17,22 @@ function revEntries() {
 }
 async function save() {
   busy(true); await tick(); try { await ensureOrig(); } catch (e) { console.error(e); } busy(false);
+  if (!(await preSaveCheck())) return;
   const chList = origReady() ? changedPages() : [];
   const ents = revEntries(); const R = S.cb.revisionInfo(); const dc = S.cb.docCell();
-  const body = (dc ? `<div class="rev"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="doc" checked style="width:22px;height:22px"> 文書番号を更新する（今：${esc(dc.value)}）</label>${fld('新しい文書番号（全ページのヘッダーに反映）', 'docno', XLS.CheckBook.nextDocNo(dc.value), false)}</div>` : '') + (R ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rev" checked style="width:22px;height:22px"> 改訂履歴に追記する（サブNo. ${esc(R.nextSub)}）</label>` + fld('作成者', 'author', store.get('author'), false) + ents.map((e, i) => `<div class="rev"><b>${esc(e.proc)}</b>　<span class="meta">${esc(e.page)}</span>${fld('変更理由', 'reason' + i, '', false)}${fld('変更内容', 'content' + i, e.content)}${revDiffHtml(e, i, chList)}</div>`).join('') : '<p class="meta">「改訂履歴」シートが見つからないため、履歴の追記はしません。</p>') + `<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="commit" checked style="width:22px;height:22px"> 保存したExcelを、この端末の最新版にする<br><small class="meta">（「元に戻す」の履歴はリセットされます）</small></label>` + fld('ファイル名', 'fname', `${S.fileName}_${today.replace(/\./g, '')}.xlsx`.replace(/_(\d{8})_(\d{8})\.xlsx$/, '_$2.xlsx'), false);
-  const prS = modal({ title: 'Excelに保存', body, buttons: ['|', { label: 'やめる', value: null }, { label: '保存する', value: 'ok', cls: 'pri' }] }); bindRevDiff();
+  const psn = (S.preSave || {}).n || 0;
+  const body = (psn ? `<div class="pschk ng">保存前チェック：気になる点 ${psn}件をそのまま保存します</div>` : '<div class="pschk ok">✓ 保存前チェック：□□の残り・数字の変化・ページ番号の重なりはありません</div>') + (dc ? `<div class="rev"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="doc" checked style="width:22px;height:22px"> 文書番号を更新する（今：${esc(dc.value)}）</label>${fld('新しい文書番号（全ページのヘッダーに反映）', 'docno', XLS.CheckBook.nextDocNo(dc.value), false)}</div>` : '') + (R ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rev" checked style="width:22px;height:22px"> 改訂履歴に追記する（サブNo. ${esc(R.nextSub)}）</label>` + fld('作成者', 'author', store.get('author'), false) + ents.map((e, i) => `<div class="rev"><b>${esc(e.proc)}</b>　<span class="meta">${esc(e.page)}</span>${fld('変更理由', 'reason' + i, '', false)}${fld('変更内容', 'content' + i, e.content)}${revDiffHtml(e, i, chList)}</div>`).join('') : '<p class="meta">「改訂履歴」シートが見つからないため、履歴の追記はしません。</p>') + `<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="commit" checked style="width:22px;height:22px"> 保存したExcelを、この端末の最新版にする<br><small class="meta">（「元に戻す」の履歴はリセットされます）</small></label>` + fld('ファイル名', 'fname', `${S.fileName}_${today.replace(/\./g, '')}.xlsx`.replace(/_(\d{8})_(\d{8})\.xlsx$/, '_$2.xlsx'), false);
+  // 「保存する」を押したとき、変更理由・変更内容の空欄や文書番号の更新し忘れがあれば一度だけ止めて知らせる
+  let warned = false;
+  const chk = () => {
+    if (warned) return true; const d = collect(); const w = [];
+    if (dc && !d.doc && S.ops.length) w.push('文書番号を更新しない設定になっています');
+    if (R && d.rev) { const em = ents.filter((e, i) => !String(d['reason' + i] || '').trim() || !String(d['content' + i] || '').trim()).map(e => e.proc); if (em.length) w.push(`変更理由か変更内容が空の工程があります：${em.slice(0, 5).join('、')}${em.length > 5 ? ` ほか${em.length - 5}件` : ''}`); }
+    if (!w.length) return true;
+    warned = true; let m = $('#psWarn'); if (!m) { m = document.createElement('div'); m.id = 'psWarn'; m.className = 'err'; $('#dlgB').prepend(m); }
+    m.innerHTML = w.map(x => `<p style="margin:2px 0">${esc(x)}</p>`).join('') + '<p style="margin:4px 0 0"><b>このままでよければ、もう一度「保存する」を押してください。</b></p>'; $('#dlgB').scrollTop = 0; return false;
+  };
+  const prS = modal({ title: 'Excelに保存', body, buttons: ['|', { label: 'やめる', value: null }, { label: '保存する', value: 'ok', cls: 'pri', check: chk }] }); bindRevDiff();
   const r = await prS;
   if (r.v !== 'ok') return;
   const d = r.data; if (d.author != null) store.set('author', d.author);
