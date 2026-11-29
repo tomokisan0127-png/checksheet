@@ -268,6 +268,22 @@ table.ted .tv{padding:6px;min-height:40px;white-space:pre-wrap;font-size:15px;cu
 .ckbtn.ex{padding:0 14px;color:var(--ink);border-color:var(--line);background:var(--paper)}
 .card.flash{outline:3px solid var(--pri);outline-offset:2px}
 .err{color:var(--hi-tx);background:var(--hi-bg);border-radius:10px;padding:10px 12px;font-size:14px}
+/* 検索・置換／保存前チェック */
+.fdl{padding:0}
+.fdh{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-top:1px solid var(--line)}
+.fdh:first-child{border-top:0}
+.fdh.warn{background:var(--md-bg)}
+.fdc{display:flex;align-items:center;min-height:44px}.fdc input{width:22px;height:22px}
+.fdt{flex:1;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb0,.fb1{font-size:14px;padding:3px 6px;border-radius:6px;margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb0{background:var(--hi-bg);color:var(--hi-tx);text-decoration:line-through}.fb1{background:var(--ok-bg);color:var(--ok-tx);font-weight:700}
+mark.q{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
+.fb0 mark.q{text-decoration:line-through}
+.psi{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}.psi>div{flex:1;min-width:0}
+.toast.act{pointer-events:auto;display:flex;gap:12px;align-items:center}
+.toast .tbtn{background:#fff;color:var(--ink);border:0;border-radius:8px;padding:8px 12px;font-weight:700;min-height:40px}
+.pschk{padding:8px 12px;border-radius:10px;margin-bottom:10px;font-size:14px;font-weight:700}
+.pschk.ok{background:var(--ok-bg);color:var(--ok-tx)}.pschk.ng{background:var(--md-bg);color:var(--md-tx)}
 </style>
 </head>
 <body>
@@ -1467,7 +1483,13 @@ const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e)
 const S = { orig: null, fileName: '', bk: null, cb: null, ops: [], view: 'home', pageKey: null, mode: 'items', q: '' };
 let today = XLS.util.dotDate(new Date()); const nowDay = () => XLS.util.dotDate(new Date());
 
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
+// act を渡すと、ボタン付き（例：消した直後の「元に戻す」）で少し長めに出す
+function toast(m, act) {
+  const t = $('#toast'); clearTimeout(toast.h); t.classList.toggle('act', !!act);
+  if (act) { t.innerHTML = `<span>${esc(m)}</span><button type="button" class="tbtn">${esc(act.label)}</button>`; t.querySelector('button').onclick = () => { t.classList.remove('on', 'act'); act.fn(); }; }
+  else t.textContent = m;
+  t.classList.add('on'); toast.h = setTimeout(() => t.classList.remove('on', 'act'), act ? 6000 : 2600);
+}
 function busy(on) { $('#busy').classList.toggle('on', on); }
 const tick = () => new Promise(r => setTimeout(r, 30));
 
@@ -1578,6 +1600,8 @@ async function run(op, info) {
     if (res) S.pageKey = key(res);
     if (op.t === 'delPage') { S.view = 'home'; S.pageKey = null; }
     if (op.t === 'addPage' && res) op.info.label = label(res), op.info.title = op.v;
+    const DELMSG = { del: '項目を削除しました', dels: (op.idx || []).length + '件を削除しました', delPage: 'ページを削除しました', delInline: '簡易表を削除しました', delFig: '図・表を削除しました' };
+    if (DELMSG[op.t]) toast(DELMSG[op.t], { label: '元に戻す', fn: undo });
   } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   busy(false); render();
 }
@@ -1596,15 +1620,15 @@ async function undo() {
 
 /* ---------- 画面 ---------- */
 function setHeader(p) {
-  $('#back').hidden = S.view !== 'page' && S.view !== 'ai' && S.view !== 'order' && S.view !== 'tidy' && S.view !== 'fig' && S.view !== 'export'; $('#back').textContent = S.view === 'page' && S.backTo === 'ai' ? '‹ チェックへ' : S.view === 'page' && S.backTo === 'tidy' ? '‹ そろえるへ' : '‹ 戻る'; $('#menuBtn').hidden = S.view !== 'page'; $('#swBtn').hidden = S.view !== 'home';
+  $('#back').hidden = S.view !== 'page' && S.view !== 'ai' && S.view !== 'order' && S.view !== 'tidy' && S.view !== 'fig' && S.view !== 'export' && S.view !== 'find'; $('#back').textContent = S.view === 'page' && S.backTo === 'ai' ? '‹ チェックへ' : S.view === 'page' && S.backTo === 'tidy' ? '‹ そろえるへ' : '‹ 戻る'; $('#menuBtn').hidden = S.view !== 'page'; $('#swBtn').hidden = S.view !== 'home';
   $('#undo').disabled = !S.ops.length; $('#undo').hidden = S.view === 'start';
   const h = $('#ttl');
   if (S.view === 'page' && p) h.innerHTML = `${esc(S.cb.title(p))}<span class="pg">${esc(label(p))}・シート「${esc(p.sheet.name.trim())}」</span>`;
-  else h.textContent = S.view === 'start' ? 'チェックシート編集' : S.view === 'ai' || S.view === 'order' || S.view === 'tidy' || S.view === 'fig' || S.view === 'export' ? h.textContent : ((libCur() || {}).name || S.fileName);
+  else h.textContent = S.view === 'start' ? 'チェックシート編集' : S.view === 'ai' || S.view === 'order' || S.view === 'tidy' || S.view === 'fig' || S.view === 'export' || S.view === 'find' ? h.textContent : ((libCur() || {}).name || S.fileName);
   $('#bar').classList.toggle('hide', S.view === 'start');
   const n = S.ops.length; $('#cnt').innerHTML = n ? `変更 <b>${n}</b> 件 <button class="sm" id="chgBtn">変更点を見る</button>` : '変更はまだありません'; $('#saveBtn').disabled = !n; if ($('#chgBtn')) $('#chgBtn').onclick = showChanges;
 }
-function render() { if (S.view === 'start') return renderStart(); if (S.view === 'order' && S.order) return renderOrder(); if (S.view === 'tidy' && S.tidy) return renderTidy(); if (S.view === 'fig' && S.fig) return renderFig(); if (S.view === 'export' && S.ex) return renderExport(); if (S.view === 'ai') return renderAi(); if (S.view === 'page' && pageByKey(S.pageKey)) return renderPage(); S.view = 'home'; renderHome(); }
+function render() { if (S.view === 'start') return renderStart(); if (S.view === 'order' && S.order) return renderOrder(); if (S.view === 'tidy' && S.tidy) return renderTidy(); if (S.view === 'fig' && S.fig) return renderFig(); if (S.view === 'export' && S.ex) return renderExport(); if (S.view === 'find' && S.find) return renderFind(); if (S.view === 'ai') return renderAi(); if (S.view === 'page' && pageByKey(S.pageKey)) return renderPage(); S.view = 'home'; renderHome(); }
 const changedKeys = () => { const s = new Set(); for (const o of S.ops) { if (o.edits) for (const x of o.edits) s.add(x.key.split('#')[0]); if (o.key) s.add(o.key.split('#')[0]); if (o.sheet) s.add(o.sheet); if (o.after) s.add(o.after.split('#')[0]); if (o.src) s.add(o.src.split('#')[0]); if (o.dst) s.add(o.dst.split('#')[0]); if (o.order) for (const n of o.order) s.add(n); } return s; };
 
 function renderHome() {
@@ -1622,7 +1646,7 @@ function renderHome() {
   for (const p of cb.pages) if (!p.sheet.hidden && !numbered.includes(p)) add('その他のシート（別紙・目次など）', p);
   const q = S.q.trim().toLowerCase();
   const dc = cb.docCell();
-  let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
+  let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button id="findBtn">検索・置換</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
   for (const g of order) {
     const ps = groups[g].filter(p => !q || (cb.title(p) + ' ' + p.sheet.name).toLowerCase().includes(q)); if (!ps.length) continue;
     const gc = ps.find(p => p.cover && isNumbered(p)); const canOrd = !q && gc && groupUnits(gc.cover).length >= 2;
@@ -1633,12 +1657,12 @@ function renderHome() {
   $('#aiBtn').onclick = () => openAi(null);
   $('#q').oninput = e => { S.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   for (const b of document.querySelectorAll('.ordbtn')) b.onclick = () => openOrder(b.dataset.cover);
-  $('#tidyBtn').onclick = () => openTidy(); $('#exBtn').onclick = () => openExport();
+  $('#tidyBtn').onclick = () => openTidy(); $('#findBtn').onclick = () => openFind(); rememberPlace(); $('#exBtn').onclick = () => openExport();
   for (const b of document.querySelectorAll('.row')) b.onclick = () => { S.backTo = null; S.flash = null; S.pageKey = b.dataset.k; S.view = 'page'; S.mode = pageByKey(S.pageKey).cols ? 'items' : 'grid'; render(); scrollTo(0, 0); };
 }
 
 function renderPage() {
-  const p = pageByKey(S.pageKey); const cb = S.cb; setHeader(p);
+  const p = pageByKey(S.pageKey); const cb = S.cb; setHeader(p); rememberPlace();
   if (!p.cols && S.mode === 'items') S.mode = 'grid';
   const tb = (m, l) => `<button aria-pressed="${S.mode === m}" data-m="${m}">${l}</button>`;
   let html = `<div class="tabs">${p.cols ? tb('items', 'チェック項目') : ''}${tb('grid', '表で編集')}${tb('preview', 'プレビュー')}</div>`;
@@ -2196,10 +2220,12 @@ function renderAiTab(tg) {
   $('#aiLoad').onclick = () => {
     A.raw = $('#aiRes').value;
     if (A.sig && A.sig !== sigOf(tg)) { $('#aiMsg').innerHTML = '<p class="err">依頼文をコピーしたあとに、範囲かシートの中身が変わっています。もう一度「AIへの依頼文をコピー」からやり直してください。</p>'; return; }
-    try { const o = parseAi(A.raw); const b = buildAll(o, tg); A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
+    try { const o = parseAi(A.raw); const b = buildAll(o, tg); const got = new Set(o.items.filter(x => x && x.id != null).map(x => String(x.id))); A.miss = A.mode === 'text' || A.mode === 'both' ? tg.filter(t => !got.has(t.id)) : []; A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
     catch (e) { $('#aiMsg').innerHTML = /^AIからの返事/.test(e.message) ? `<p class="err">${esc(e.message)}。図面を添付してから、もう一度依頼してください。</p>` : `<p class="err">読み込めませんでした：${esc(e.message)}。AIの返事を最初から最後まで全部貼り付けてください。</p>`; }
   };
   if (A.res && A.resSig !== sigOf(tg)) { A.res = null; $('#aiMsg').innerHTML = '<p class="err">シートが変わったため、前の結果は消しました。必要ならもう一度依頼してください。</p>'; }
+  // 「全項目を返して」と頼んでいるのに返ってこなかった項目は、黙って捨てずに知らせる
+  if (A.res && A.miss && A.miss.length) { const by = byKey(A.miss); $('#aiMsg').innerHTML = `<p class="err"><b>AIの返事に ${A.miss.length}件の項目がありませんでした</b>（対象 ${tg.length}件中）。返事が途中で切れた可能性があります。この項目はチェックされていません。<br>${[...by.values()].slice(0, 8).map(ts => `${esc(ts[0].page)} No.${ts.map(t => esc(t.no || '-')).join(',')}`).join('<br>')}${by.size > 8 ? `<br>ほか${by.size - 8}ページ` : ''}<br>${A.scope === 'page' ? 'もう一度依頼してください。' : '範囲を「このページだけ」などに絞って、もう一度依頼してください。'}</p>`; }
   if (A.res) showResults(A.res, { empty: A.mode === 'drawing' ? '図面と食い違う点・抜けは見つかりませんでした。' : '直すところ・気になる点はありませんでした。', tags: A.tags, drawings: A.drawings });
 }
 function drawNos(tg) {
@@ -2570,7 +2596,7 @@ async function libOpen(id) {
     S.orig = f.orig; S.fileName = f.fileName || ''; S.ops = ops; S.ai = null; S.pageKey = null; S.backTo = null;
     const prev = LIB.id; LIB.id = id; try { await rebuild(); } catch (e) { LIB.id = prev; throw e; } await DB.put('active', id);
     const e = libCur(); if (e) { e.openedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
-    S.view = 'home'; busy(false); render(); scrollTo(0, 0); return true;
+    S.view = 'home'; busy(false); if (!restorePlace()) { render(); scrollTo(0, 0); } return true;
   } catch (err) { console.error(err); busy(false); toast('開けませんでした：' + err.message); return false; }
 }
 // Excelに保存したら、その版をこの端末の最新にする
@@ -2578,8 +2604,10 @@ async function libCommit(bytes) {
   if (!LIB.id) return;
   await flushPersist(); const buf = toBuf(bytes);
   const bk = await XLS.Book.open(buf.slice(0), JSZip); const doc = (() => { const d = new XLS.CheckBook(bk).docCell(); return d ? String(d.value || '').trim() : ''; })();
-  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now() } : x);
-  await DB.putMany([['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
+  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now(), prevAt: Date.now() } : x);
+  // 1つ前の版（この保存の直前の状態：元のExcel＋変更）を1世代だけ残しておく
+  const prev = { orig: S.orig, fileName: S.fileName, ops: JSON.parse(JSON.stringify(S.ops)), doc: curDoc() || '', at: Date.now() };
+  await DB.putMany([['prev:' + LIB.id, prev], ['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
   LIB.list = list; S.orig = buf; S.ops = []; await rebuild();
 }
 function libRowsHtml(sel) {
@@ -2587,15 +2615,34 @@ function libRowsHtml(sel) {
 }
 async function libMenu(id) {
   const e = LIB.list.find(x => x.id === id); if (!e) return;
-  const r = await modal({ title: e.name, body: fld('表示する名前', 'name', e.name, false) + `<p class="meta">${esc(e.doc || '')}　元のファイル：${esc(e.fileName || '')}</p>`, buttons: [{ label: 'この端末から削除', value: 'del', cls: 'danger' }, '|', { label: 'やめる', value: null }, { label: '名前を保存', value: 'ok', cls: 'pri' }] });
+  const pd = e.prevAt ? new Date(e.prevAt) : null; const pds = pd ? `${pd.getMonth() + 1}/${pd.getDate()} ${pd.getHours()}:${String(pd.getMinutes()).padStart(2, '0')}` : '';
+  const r = await modal({ title: e.name, body: fld('表示する名前', 'name', e.name, false) + `<p class="meta">${esc(e.doc || '')}　元のファイル：${esc(e.fileName || '')}</p>` + (pd ? `<p class="meta">前の版：${esc(pds)} にExcelへ保存する前の状態を1つ残しています。</p>` : ''), buttons: [{ label: 'この端末から削除', value: 'del', cls: 'danger' }, ...(pd ? [{ label: '前の版に戻す', value: 'prev' }] : []), '|', { label: 'やめる', value: null }, { label: '名前を保存', value: 'ok', cls: 'pri' }] });
   if (r.v === 'ok' && r.data.name.trim()) { e.name = r.data.name.trim(); await libSaveIndex(); toast('名前を変えました'); }
   if (r.v === 'del') {
     if (!(await ask('削除', `「${e.name}」をこの端末から削除します。${e.opsN ? `Excelに保存していない変更 ${e.opsN} 件も消えます。` : ''}元のExcelファイルは消えません。`, '削除する', 'danger'))) return;
     const list = LIB.list.filter(x => x.id !== id);
-    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
+    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['prev:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
     LIB.list = list; if (LIB.id === id) { LIB.id = null; S.orig = null; S.ops = []; S.view = 'start'; }
     toast('削除しました');
   }
+  if (r.v === 'prev') await libRestorePrev(id, pds);
+}
+// 前の版に戻す。今の状態は「前の版」と入れ替えて残すので、もう一度押せば今の状態に戻れる
+async function libRestorePrev(id, when) {
+  const e = LIB.list.find(x => x.id === id); if (!e) return;
+  if (!(await ask('前の版に戻す', `${when} にExcelへ保存する前の状態（そのときの変更も含む）に戻します。今の状態は「前の版」として残るので、もう一度この操作をすれば今の状態に戻せます。`, '戻す'))) return;
+  if (LIB.id === id) await flushPersist();
+  busy(true); await tick();
+  try {
+    const pv = await DB.get('prev:' + id); if (!pv || !pv.orig) throw new Error('前の版が見つかりません');
+    const f = await DB.get('file:' + id); const ops = (await DB.get('ops:' + id)) || [];
+    const cur = { orig: f.orig, fileName: f.fileName, ops, doc: e.doc || '', at: Date.now() };
+    const list = LIB.list.map(x => x.id === id ? { ...x, opsN: (pv.ops || []).length, doc: pv.doc || x.doc, updatedAt: Date.now(), prevAt: Date.now() } : x);
+    await DB.putMany([['file:' + id, { orig: pv.orig, fileName: pv.fileName || f.fileName }], ['ops:' + id, pv.ops || []], ['prev:' + id, cur], ['index', list]]);
+    LIB.list = list; busy(false);
+    if (LIB.id === id) { LIB.id = null; await libOpen(id); }
+    toast('前の版に戻しました');
+  } catch (err) { console.error(err); busy(false); toast('戻せませんでした：' + err.message); }
 }
 async function libDialog() {
   await libIndex();
@@ -3495,10 +3542,22 @@ function revEntries() {
 }
 async function save() {
   busy(true); await tick(); try { await ensureOrig(); } catch (e) { console.error(e); } busy(false);
+  if (!(await preSaveCheck())) return;
   const chList = origReady() ? changedPages() : [];
   const ents = revEntries(); const R = S.cb.revisionInfo(); const dc = S.cb.docCell();
-  const body = (dc ? `<div class="rev"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="doc" checked style="width:22px;height:22px"> 文書番号を更新する（今：${esc(dc.value)}）</label>${fld('新しい文書番号（全ページのヘッダーに反映）', 'docno', XLS.CheckBook.nextDocNo(dc.value), false)}</div>` : '') + (R ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rev" checked style="width:22px;height:22px"> 改訂履歴に追記する（サブNo. ${esc(R.nextSub)}）</label>` + fld('作成者', 'author', store.get('author'), false) + ents.map((e, i) => `<div class="rev"><b>${esc(e.proc)}</b>　<span class="meta">${esc(e.page)}</span>${fld('変更理由', 'reason' + i, '', false)}${fld('変更内容', 'content' + i, e.content)}${revDiffHtml(e, i, chList)}</div>`).join('') : '<p class="meta">「改訂履歴」シートが見つからないため、履歴の追記はしません。</p>') + `<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="commit" checked style="width:22px;height:22px"> 保存したExcelを、この端末の最新版にする<br><small class="meta">（「元に戻す」の履歴はリセットされます）</small></label>` + fld('ファイル名', 'fname', `${S.fileName}_${today.replace(/\./g, '')}.xlsx`.replace(/_(\d{8})_(\d{8})\.xlsx$/, '_$2.xlsx'), false);
-  const prS = modal({ title: 'Excelに保存', body, buttons: ['|', { label: 'やめる', value: null }, { label: '保存する', value: 'ok', cls: 'pri' }] }); bindRevDiff();
+  const psn = (S.preSave || {}).n || 0;
+  const body = (psn ? `<div class="pschk ng">保存前チェック：気になる点 ${psn}件をそのまま保存します</div>` : '<div class="pschk ok">✓ 保存前チェック：□□の残り・数字の変化・ページ番号の重なりはありません</div>') + (dc ? `<div class="rev"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="doc" checked style="width:22px;height:22px"> 文書番号を更新する（今：${esc(dc.value)}）</label>${fld('新しい文書番号（全ページのヘッダーに反映）', 'docno', XLS.CheckBook.nextDocNo(dc.value), false)}</div>` : '') + (R ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rev" checked style="width:22px;height:22px"> 改訂履歴に追記する（サブNo. ${esc(R.nextSub)}）</label>` + fld('作成者', 'author', store.get('author'), false) + ents.map((e, i) => `<div class="rev"><b>${esc(e.proc)}</b>　<span class="meta">${esc(e.page)}</span>${fld('変更理由', 'reason' + i, '', false)}${fld('変更内容', 'content' + i, e.content)}${revDiffHtml(e, i, chList)}</div>`).join('') : '<p class="meta">「改訂履歴」シートが見つからないため、履歴の追記はしません。</p>') + `<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="commit" checked style="width:22px;height:22px"> 保存したExcelを、この端末の最新版にする<br><small class="meta">（「元に戻す」の履歴はリセットされます）</small></label>` + fld('ファイル名', 'fname', `${S.fileName}_${today.replace(/\./g, '')}.xlsx`.replace(/_(\d{8})_(\d{8})\.xlsx$/, '_$2.xlsx'), false);
+  // 「保存する」を押したとき、変更理由・変更内容の空欄や文書番号の更新し忘れがあれば一度だけ止めて知らせる
+  let warned = false;
+  const chk = () => {
+    if (warned) return true; const d = collect(); const w = [];
+    if (dc && !d.doc && S.ops.length) w.push('文書番号を更新しない設定になっています');
+    if (R && d.rev) { const em = ents.filter((e, i) => !String(d['reason' + i] || '').trim() || !String(d['content' + i] || '').trim()).map(e => e.proc); if (em.length) w.push(`変更理由か変更内容が空の工程があります：${em.slice(0, 5).join('、')}${em.length > 5 ? ` ほか${em.length - 5}件` : ''}`); }
+    if (!w.length) return true;
+    warned = true; let m = $('#psWarn'); if (!m) { m = document.createElement('div'); m.id = 'psWarn'; m.className = 'err'; $('#dlgB').prepend(m); }
+    m.innerHTML = w.map(x => `<p style="margin:2px 0">${esc(x)}</p>`).join('') + '<p style="margin:4px 0 0"><b>このままでよければ、もう一度「保存する」を押してください。</b></p>'; $('#dlgB').scrollTop = 0; return false;
+  };
+  const prS = modal({ title: 'Excelに保存', body, buttons: ['|', { label: 'やめる', value: null }, { label: '保存する', value: 'ok', cls: 'pri', check: chk }] }); bindRevDiff();
   const r = await prS;
   if (r.v !== 'ok') return;
   const d = r.data; if (d.author != null) store.set('author', d.author);
@@ -3528,8 +3587,125 @@ async function deliver(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000); toast('保存しました（ダウンロード）'); return true;
 }
 
+/* ---------- 検索・置換／保存前チェック／再開 ---------- */
+// どの画面からでも、ページの項目へ飛ぶ
+function jumpTo(k, i, back) { const p = pageByKey(k); if (!p) { toast('ページが見つかりません'); return; } S.backTo = back || null; S.pageKey = k; S.view = 'page'; S.mode = p.cols ? 'items' : 'grid'; S.flash = i == null ? null : i; S.sel = null; render(); if (i == null) scrollTo(0, 0); }
+const itemIndexAt = (p, rr) => rr ? p.items.findIndex(it => it.r1 === rr.r1) : -1;
+const FIELD_L = { item: 'チェック項目', std: '基準値／測定具', proc: '工程', work: '作業欄' };
+
+/* ---- 全ページの検索・置換 ---- */
+function openFind() { const f = S.find || {}; S.find = { q: f.q || '', rep: f.rep || '', erase: false, fields: f.fields || { item: true, std: true, proc: false, work: false }, on: new Set(), off: new Set() }; S.view = 'find'; render(); scrollTo(0, 0); }
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function findHits() {
+  const F = S.find; const q = F.q; if (!q.trim()) return [];
+  const re = new RegExp(reEsc(q), 'gi'); const doRep = F.rep !== '' || F.erase; const out = [];
+  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => {
+    const o = S.cb.readItem(p, it);
+    for (const f of ['item', 'std', 'proc', 'work']) {
+      if (!F.fields[f] || !p.cols[f]) continue; if (f === 'proc' && !o.procTop) continue; // 工程はまとまりの先頭だけ（同じ工程名を何度も直さない）
+      const v = String(o[f] || ''); re.lastIndex = 0; if (!re.test(v)) continue;
+      const after = doRep ? v.replace(re, () => F.rep) : v;
+      const id = key(p) + '|' + i + '|' + f;
+      const warn = doRep && (toks(after) !== toks(v) || !after.trim());
+      out.push({ id, p, k: key(p), i, f, no: o.no, before: v, after, warn });
+    }
+  });
+  return out;
+}
+const hitOn = h => !S.find.off.has(h.id) && (!h.warn || S.find.on.has(h.id));
+const markQ = (s, q, cls) => { if (!q) return esc(s); const re = new RegExp(reEsc(q), 'gi'); let h = '', last = 0; for (const m of s.matchAll(re)) { h += esc(s.slice(last, m.index)) + `<mark class="${cls}">${esc(m[0])}</mark>`; last = m.index + m[0].length; } return h + esc(s.slice(last)); };
+function renderFind() {
+  setHeader(); $('#ttl').textContent = '検索・置換';
+  const F = S.find; const cb = (n, l) => `<label class="opt"><input type="checkbox" data-fd="${n}"${F.fields[n] ? ' checked' : ''}> ${l}</label>`;
+  $('#main').innerHTML = `<div class="ck"><div class="box"><label class="f" for="fdQ">探す言葉</label><input type="search" id="fdQ" value="${esc(F.q)}" placeholder="例：確実に">
+  <label class="f" for="fdR">置き換える言葉（空欄なら探すだけ）</label><input type="text" id="fdR" value="${esc(F.rep)}" placeholder="例：しっかり">
+  <label class="opt" style="margin-top:6px"><input type="checkbox" id="fdE"${F.erase ? ' checked' : ''}> 空欄で置き換える（言葉を消す）</label>
+  <p class="meta" style="margin:8px 0 2px">探す場所</p><div style="display:flex;flex-wrap:wrap;column-gap:18px">${cb('item', 'チェック項目')}${cb('std', '基準値／測定具')}${cb('proc', '工程')}${cb('work', '作業欄')}</div>
+  <p class="meta" style="margin-top:6px">記入例・隠しシートは対象外です。英字の大文字・小文字は区別しません。</p></div><div id="fdOut"></div></div>`;
+  const re = () => renderFindOut();
+  $('#fdQ').oninput = e => { F.q = e.target.value; F.on.clear(); F.off.clear(); re(); };
+  $('#fdR').oninput = e => { F.rep = e.target.value; if (F.rep) { F.erase = false; $('#fdE').checked = false; } F.on.clear(); F.off.clear(); re(); };
+  $('#fdE').onchange = e => { F.erase = e.target.checked; if (F.erase) { F.rep = ''; $('#fdR').value = ''; } F.on.clear(); F.off.clear(); re(); };
+  for (const x of document.querySelectorAll('[data-fd]')) x.onchange = () => { F.fields[x.dataset.fd] = x.checked; re(); };
+  re(); if (!F.q) $('#fdQ').focus();
+}
+function renderFindOut() {
+  const F = S.find; const hits = findHits(); const doRep = F.rep !== '' || F.erase; const LIM = 300;
+  if (!F.q.trim()) { $('#fdOut').innerHTML = ''; return; }
+  if (!hits.length) { $('#fdOut').innerHTML = '<p class="meta" style="text-align:center;padding:20px 0">見つかりませんでした。</p>'; return; }
+  const pages = new Set(hits.map(h => h.k)).size; const nOn = hits.filter(hitOn).length; const nW = hits.filter(h => h.warn).length;
+  const bl = doRep && F.rep.includes(BL);
+  let h = `<p class="meta" style="margin:10px 2px">${pages}ページ・${hits.length}件 見つかりました${doRep && nW ? `。<b style="color:var(--md-tx)">数字・単位が変わる／空になる ${nW}件</b>は最初は外してあります（内容を見て必要なものだけ選んでください）` : ''}</p>`;
+  if (bl) h += '<p class="err">置き換える言葉に「□□」が入っています。値を入れてから置き換えてください。</p>';
+  let cur = null;
+  for (const x of hits.slice(0, LIM)) {
+    if (x.k !== cur) { if (cur) h += '</div>'; cur = x.k; h += `<div class="grp"><span>${esc(S.cb.title(x.p))}</span><span>${esc(label(x.p))}</span></div><div class="list fdl">`; }
+    h += `<div class="fdh${x.warn ? ' warn' : ''}">${doRep ? `<label class="fdc"><input type="checkbox" data-hit="${esc(x.id)}"${hitOn(x) ? ' checked' : ''}${bl ? ' disabled' : ''}></label>` : ''}<div class="fdt"><small class="meta">No.${esc(x.no || '-')}・${FIELD_L[x.f]}${x.warn ? ' <span class="badge md">数字・単位が変わる</span>' : ''}</small>`
+      + (doRep ? `<div class="fb0">${markQ(x.before, F.q, 'q')}</div><div class="fb1">${esc(x.after) || '<span class="meta">（空欄）</span>'}</div>` : `<div>${markQ(x.before, F.q, 'q')}</div>`)
+      + `</div><button class="sm" data-go="${esc(x.k)}" data-i="${x.i}">開く</button></div>`;
+  }
+  if (cur) h += '</div>'; if (hits.length > LIM) h += `<p class="meta">ほか ${hits.length - LIM} 件（言葉を長くして絞ってください）</p>`;
+  if (doRep) h += `<div class="stick"><button class="pri" id="fdGo"${nOn && !bl ? '' : ' disabled'}>選んだ ${nOn} 件を置き換える</button></div>`;
+  $('#fdOut').innerHTML = h;
+  for (const c of document.querySelectorAll('[data-hit]')) c.onchange = () => { const id = c.dataset.hit; const x = hits.find(y => y.id === id); if (c.checked) { F.off.delete(id); if (x.warn) F.on.add(id); } else { F.off.add(id); F.on.delete(id); } const n = hits.filter(hitOn).length; const g = $('#fdGo'); g.textContent = `選んだ ${n} 件を置き換える`; g.disabled = !n; };
+  for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => jumpTo(b.dataset.go, +b.dataset.i, 'find');
+  if ($('#fdGo')) $('#fdGo').onclick = () => findApply(hits.filter(hitOn));
+}
+async function findApply(list) {
+  if (!list.length) return; const F = S.find;
+  if (!(await ask('置き換える', `「${F.q}」を${F.erase ? '消します' : `「${F.rep}」に置き換えます`}（${new Set(list.map(x => x.k)).size}ページ・${list.length}件）。「元に戻す」で取り消せます。`, '置き換える'))) return;
+  const m = new Map(); for (const x of list) { const k = x.k + '#' + x.i; if (!m.has(k)) m.set(k, { key: x.k, i: x.i, d: {}, kind: '文言修正', title: S.cb.title(x.p), label: label(x.p) }); m.get(k).d[x.f] = x.after; }
+  busy(true); await tick();
+  try { const op = { t: 'ai', edits: [...m.values()], info: { kind: '文言修正' } }; apply(op, false); S.ops.push(op); persistOps(); F.on.clear(); F.off.clear(); toast(`${list.length}件を置き換えました`, { label: '元に戻す', fn: undo }); }
+  catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
+  busy(false); render();
+}
+
+/* ---- 保存前チェック（最後の関所） ---- */
+function preSaveIssues() {
+  const out = [];
+  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => { const o = S.cb.readItem(p, it); for (const f of ['item', 'std']) if (String(o[f] || '').includes(BL)) out.push({ lv: 'hi', kind: '□□ が残っている', p, i, no: o.no, f, text: o[f] }); });
+  if (origReady()) for (const c of changedPages()) if (c.p && c.p.cols) for (const x of c.rows) {
+    if (x.t !== 'chg') continue; const fs = ['item', 'std'].filter(f => toks(x.a[f]) !== toks(x.b[f])); if (!fs.length) continue;
+    out.push({ lv: 'md', kind: '数字・単位が変わった', p: c.p, i: itemIndexAt(c.p, x.br), no: x.b.no, f: fs[0], a: x.a[fs[0]], b: x.b[fs[0]] });
+  }
+  // 同じ目次の中でページ番号が重なっていないか
+  const seen = new Map();
+  for (const p of S.cb.pages) { if (p.sheet.hidden || p.example || !p.pn) continue; const no = S.cb.pageNo(p); if (!no) continue; const lb = label(p); if (seen.has(lb)) out.push({ lv: 'md', kind: 'ページ番号が重なっている', p, i: null, no: '', text: `${lb}（「${S.cb.title(seen.get(lb))}」と同じ番号）` }); else seen.set(lb, p); }
+  return out;
+}
+// 保存ボタン → 気になる点があればここで止めて一覧を出す。true なら保存の画面へ進む
+async function preSaveCheck() {
+  const list = preSaveIssues(); S.preSave = { n: list.length };
+  if (!list.length) return true;
+  let body = `<p class="meta">保存する前に確認してください。「開く」でその項目へ飛べます（あとで保存ボタンから続きができます）。</p>`;
+  const groups = [...new Set(list.map(x => x.kind))];
+  for (const g of groups) {
+    const xs = list.filter(x => x.kind === g); const lv = xs[0].lv;
+    body += `<h4 style="margin:12px 0 4px"><span class="badge ${lv}">${esc(g)}</span> ${xs.length}件</h4>`;
+    body += xs.slice(0, 40).map(x => `<div class="psi"><div><b>${esc(S.cb.title(x.p))}</b> <small class="meta">${esc(label(x.p))}${x.no ? '・No.' + esc(x.no) : ''}${x.f ? '・' + FIELD_L[x.f] : ''}</small>${x.a != null ? `<div class="fb0">${esc(x.a)}</div><div class="fb1">${esc(x.b)}</div>` : `<div class="meta">${esc(short(x.text, 60))}</div>`}</div><button type="button" class="sm" data-ps="${esc(key(x.p))}" data-i="${x.i == null ? '' : x.i}">開く</button></div>`).join('') + (xs.length > 40 ? `<p class="meta">ほか ${xs.length - 40} 件</p>` : '');
+  }
+  const hasHi = list.some(x => x.lv === 'hi');
+  let go = null;
+  const pr = modal({ title: `保存前チェック（${list.length}件）`, body: body + (hasHi ? '<p class="err" style="margin-top:10px">「□□」は未記入のしるしです。このまま保存すると、□□ のままExcelに残ります。</p>' : ''), buttons: ['|', { label: 'やめる', value: null }, { label: 'このまま保存へ進む', value: 'ok', cls: hasHi ? '' : 'pri' }] });
+  for (const b of document.querySelectorAll('#dlgB [data-ps]')) b.onclick = () => { go = { k: b.dataset.ps, i: b.dataset.i === '' ? null : +b.dataset.i }; $('#dlg').close(); };
+  const r = await pr;
+  if (go) { jumpTo(go.k, go.i); return false; }
+  return r.v === 'ok';
+}
+
+/* ---- 前回の続きから再開 ---- */
+function rememberPlace() { if (!LIB.id) return; store.set('last:' + LIB.id, S.view === 'page' && S.pageKey ? JSON.stringify({ k: S.pageKey, m: S.mode, y: Math.round(scrollY) }) : ''); }
+function restorePlace() {
+  if (!LIB.id) return false; let o = null; try { o = JSON.parse(store.get('last:' + LIB.id) || 'null'); } catch (e) { }
+  if (!o || !o.k || !pageByKey(o.k)) return false;
+  S.pageKey = o.k; S.view = 'page'; S.mode = o.m === 'grid' || o.m === 'preview' || o.m === 'items' ? o.m : 'items'; render(); setTimeout(() => scrollTo(0, o.y || 0), 0); return true;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rememberPlace(); });
+window.addEventListener('pagehide', rememberPlace);
+
 /* ---------- 起動 ---------- */
-$('#back').onclick = () => { if (S.view === 'export') { S.view = S.ex && S.ex.back === 'page' && S.ex.from && pageByKey(S.ex.from) ? 'page' : 'home'; if (S.view === 'page') S.pageKey = S.ex.from; render(); return; } if (S.view === 'fig') { S.fig = null; S.view = 'page'; S.mode = 'items'; render(); return; } if (S.view === 'order' || S.view === 'tidy') { if (S.view === 'tidy' && S.tidy && S.tidy.cmp) { S.tidy.cmp = null; renderTidy(); return; } S.view = 'home'; render(); return; } if (S.view === 'page' && S.backTo === 'tidy' && S.tidy) { S.backTo = null; S.view = 'tidy'; render(); return; } if (S.view === 'page' && S.backTo === 'ai' && S.ai) { S.backTo = null; S.view = 'ai'; render(); return; } S.view = S.view === 'ai' && S.ai && S.ai.from ? 'page' : 'home'; if (S.view === 'page') S.pageKey = S.ai.from; render(); };
+$('#back').onclick = () => { if (S.view === 'export') { S.view = S.ex && S.ex.back === 'page' && S.ex.from && pageByKey(S.ex.from) ? 'page' : 'home'; if (S.view === 'page') S.pageKey = S.ex.from; render(); return; } if (S.view === 'fig') { S.fig = null; S.view = 'page'; S.mode = 'items'; render(); return; } if (S.view === 'order' || S.view === 'tidy') { if (S.view === 'tidy' && S.tidy && S.tidy.cmp) { S.tidy.cmp = null; renderTidy(); return; } S.view = 'home'; render(); return; } if (S.view === 'find') { S.view = 'home'; render(); return; } if (S.view === 'page' && S.backTo === 'find' && S.find) { S.backTo = null; S.view = 'find'; render(); return; } if (S.view === 'page' && S.backTo === 'tidy' && S.tidy) { S.backTo = null; S.view = 'tidy'; render(); return; } if (S.view === 'page' && S.backTo === 'ai' && S.ai) { S.backTo = null; S.view = 'ai'; render(); return; } S.view = S.view === 'ai' && S.ai && S.ai.from ? 'page' : 'home'; if (S.view === 'page') S.pageKey = S.ai.from; render(); };
 $('#undo').onclick = undo;
 $('#menuBtn').onclick = () => pageMenu();
 $('#saveBtn').onclick = save;

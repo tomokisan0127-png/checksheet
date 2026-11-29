@@ -82,7 +82,7 @@ async function libOpen(id) {
     S.orig = f.orig; S.fileName = f.fileName || ''; S.ops = ops; S.ai = null; S.pageKey = null; S.backTo = null;
     const prev = LIB.id; LIB.id = id; try { await rebuild(); } catch (e) { LIB.id = prev; throw e; } await DB.put('active', id);
     const e = libCur(); if (e) { e.openedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
-    S.view = 'home'; busy(false); render(); scrollTo(0, 0); return true;
+    S.view = 'home'; busy(false); if (!restorePlace()) { render(); scrollTo(0, 0); } return true;
   } catch (err) { console.error(err); busy(false); toast('開けませんでした：' + err.message); return false; }
 }
 // Excelに保存したら、その版をこの端末の最新にする
@@ -90,8 +90,10 @@ async function libCommit(bytes) {
   if (!LIB.id) return;
   await flushPersist(); const buf = toBuf(bytes);
   const bk = await XLS.Book.open(buf.slice(0), JSZip); const doc = (() => { const d = new XLS.CheckBook(bk).docCell(); return d ? String(d.value || '').trim() : ''; })();
-  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now() } : x);
-  await DB.putMany([['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
+  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now(), prevAt: Date.now() } : x);
+  // 1つ前の版（この保存の直前の状態：元のExcel＋変更）を1世代だけ残しておく
+  const prev = { orig: S.orig, fileName: S.fileName, ops: JSON.parse(JSON.stringify(S.ops)), doc: curDoc() || '', at: Date.now() };
+  await DB.putMany([['prev:' + LIB.id, prev], ['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
   LIB.list = list; S.orig = buf; S.ops = []; await rebuild();
 }
 function libRowsHtml(sel) {
@@ -99,15 +101,34 @@ function libRowsHtml(sel) {
 }
 async function libMenu(id) {
   const e = LIB.list.find(x => x.id === id); if (!e) return;
-  const r = await modal({ title: e.name, body: fld('表示する名前', 'name', e.name, false) + `<p class="meta">${esc(e.doc || '')}　元のファイル：${esc(e.fileName || '')}</p>`, buttons: [{ label: 'この端末から削除', value: 'del', cls: 'danger' }, '|', { label: 'やめる', value: null }, { label: '名前を保存', value: 'ok', cls: 'pri' }] });
+  const pd = e.prevAt ? new Date(e.prevAt) : null; const pds = pd ? `${pd.getMonth() + 1}/${pd.getDate()} ${pd.getHours()}:${String(pd.getMinutes()).padStart(2, '0')}` : '';
+  const r = await modal({ title: e.name, body: fld('表示する名前', 'name', e.name, false) + `<p class="meta">${esc(e.doc || '')}　元のファイル：${esc(e.fileName || '')}</p>` + (pd ? `<p class="meta">前の版：${esc(pds)} にExcelへ保存する前の状態を1つ残しています。</p>` : ''), buttons: [{ label: 'この端末から削除', value: 'del', cls: 'danger' }, ...(pd ? [{ label: '前の版に戻す', value: 'prev' }] : []), '|', { label: 'やめる', value: null }, { label: '名前を保存', value: 'ok', cls: 'pri' }] });
   if (r.v === 'ok' && r.data.name.trim()) { e.name = r.data.name.trim(); await libSaveIndex(); toast('名前を変えました'); }
   if (r.v === 'del') {
     if (!(await ask('削除', `「${e.name}」をこの端末から削除します。${e.opsN ? `Excelに保存していない変更 ${e.opsN} 件も消えます。` : ''}元のExcelファイルは消えません。`, '削除する', 'danger'))) return;
     const list = LIB.list.filter(x => x.id !== id);
-    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
+    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['prev:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
     LIB.list = list; if (LIB.id === id) { LIB.id = null; S.orig = null; S.ops = []; S.view = 'start'; }
     toast('削除しました');
   }
+  if (r.v === 'prev') await libRestorePrev(id, pds);
+}
+// 前の版に戻す。今の状態は「前の版」と入れ替えて残すので、もう一度押せば今の状態に戻れる
+async function libRestorePrev(id, when) {
+  const e = LIB.list.find(x => x.id === id); if (!e) return;
+  if (!(await ask('前の版に戻す', `${when} にExcelへ保存する前の状態（そのときの変更も含む）に戻します。今の状態は「前の版」として残るので、もう一度この操作をすれば今の状態に戻せます。`, '戻す'))) return;
+  if (LIB.id === id) await flushPersist();
+  busy(true); await tick();
+  try {
+    const pv = await DB.get('prev:' + id); if (!pv || !pv.orig) throw new Error('前の版が見つかりません');
+    const f = await DB.get('file:' + id); const ops = (await DB.get('ops:' + id)) || [];
+    const cur = { orig: f.orig, fileName: f.fileName, ops, doc: e.doc || '', at: Date.now() };
+    const list = LIB.list.map(x => x.id === id ? { ...x, opsN: (pv.ops || []).length, doc: pv.doc || x.doc, updatedAt: Date.now(), prevAt: Date.now() } : x);
+    await DB.putMany([['file:' + id, { orig: pv.orig, fileName: pv.fileName || f.fileName }], ['ops:' + id, pv.ops || []], ['prev:' + id, cur], ['index', list]]);
+    LIB.list = list; busy(false);
+    if (LIB.id === id) { LIB.id = null; await libOpen(id); }
+    toast('前の版に戻しました');
+  } catch (err) { console.error(err); busy(false); toast('戻せませんでした：' + err.message); }
 }
 async function libDialog() {
   await libIndex();

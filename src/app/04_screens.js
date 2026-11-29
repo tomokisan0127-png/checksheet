@@ -1,14 +1,14 @@
 /* ---------- 画面 ---------- */
 function setHeader(p) {
-  $('#back').hidden = S.view !== 'page' && S.view !== 'ai' && S.view !== 'order' && S.view !== 'tidy' && S.view !== 'fig' && S.view !== 'export'; $('#back').textContent = S.view === 'page' && S.backTo === 'ai' ? '‹ チェックへ' : S.view === 'page' && S.backTo === 'tidy' ? '‹ そろえるへ' : '‹ 戻る'; $('#menuBtn').hidden = S.view !== 'page'; $('#swBtn').hidden = S.view !== 'home';
+  $('#back').hidden = S.view !== 'page' && S.view !== 'ai' && S.view !== 'order' && S.view !== 'tidy' && S.view !== 'fig' && S.view !== 'export' && S.view !== 'find'; $('#back').textContent = S.view === 'page' && S.backTo === 'ai' ? '‹ チェックへ' : S.view === 'page' && S.backTo === 'tidy' ? '‹ そろえるへ' : '‹ 戻る'; $('#menuBtn').hidden = S.view !== 'page'; $('#swBtn').hidden = S.view !== 'home';
   $('#undo').disabled = !S.ops.length; $('#undo').hidden = S.view === 'start';
   const h = $('#ttl');
   if (S.view === 'page' && p) h.innerHTML = `${esc(S.cb.title(p))}<span class="pg">${esc(label(p))}・シート「${esc(p.sheet.name.trim())}」</span>`;
-  else h.textContent = S.view === 'start' ? 'チェックシート編集' : S.view === 'ai' || S.view === 'order' || S.view === 'tidy' || S.view === 'fig' || S.view === 'export' ? h.textContent : ((libCur() || {}).name || S.fileName);
+  else h.textContent = S.view === 'start' ? 'チェックシート編集' : S.view === 'ai' || S.view === 'order' || S.view === 'tidy' || S.view === 'fig' || S.view === 'export' || S.view === 'find' ? h.textContent : ((libCur() || {}).name || S.fileName);
   $('#bar').classList.toggle('hide', S.view === 'start');
   const n = S.ops.length; $('#cnt').innerHTML = n ? `変更 <b>${n}</b> 件 <button class="sm" id="chgBtn">変更点を見る</button>` : '変更はまだありません'; $('#saveBtn').disabled = !n; if ($('#chgBtn')) $('#chgBtn').onclick = showChanges;
 }
-function render() { if (S.view === 'start') return renderStart(); if (S.view === 'order' && S.order) return renderOrder(); if (S.view === 'tidy' && S.tidy) return renderTidy(); if (S.view === 'fig' && S.fig) return renderFig(); if (S.view === 'export' && S.ex) return renderExport(); if (S.view === 'ai') return renderAi(); if (S.view === 'page' && pageByKey(S.pageKey)) return renderPage(); S.view = 'home'; renderHome(); }
+function render() { if (S.view === 'start') return renderStart(); if (S.view === 'order' && S.order) return renderOrder(); if (S.view === 'tidy' && S.tidy) return renderTidy(); if (S.view === 'fig' && S.fig) return renderFig(); if (S.view === 'export' && S.ex) return renderExport(); if (S.view === 'find' && S.find) return renderFind(); if (S.view === 'ai') return renderAi(); if (S.view === 'page' && pageByKey(S.pageKey)) return renderPage(); S.view = 'home'; renderHome(); }
 const changedKeys = () => { const s = new Set(); for (const o of S.ops) { if (o.edits) for (const x of o.edits) s.add(x.key.split('#')[0]); if (o.key) s.add(o.key.split('#')[0]); if (o.sheet) s.add(o.sheet); if (o.after) s.add(o.after.split('#')[0]); if (o.src) s.add(o.src.split('#')[0]); if (o.dst) s.add(o.dst.split('#')[0]); if (o.order) for (const n of o.order) s.add(n); } return s; };
 
 function renderHome() {
@@ -26,7 +26,7 @@ function renderHome() {
   for (const p of cb.pages) if (!p.sheet.hidden && !numbered.includes(p)) add('その他のシート（別紙・目次など）', p);
   const q = S.q.trim().toLowerCase();
   const dc = cb.docCell();
-  let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
+  let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button id="findBtn">検索・置換</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
   for (const g of order) {
     const ps = groups[g].filter(p => !q || (cb.title(p) + ' ' + p.sheet.name).toLowerCase().includes(q)); if (!ps.length) continue;
     const gc = ps.find(p => p.cover && isNumbered(p)); const canOrd = !q && gc && groupUnits(gc.cover).length >= 2;
@@ -37,12 +37,12 @@ function renderHome() {
   $('#aiBtn').onclick = () => openAi(null);
   $('#q').oninput = e => { S.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   for (const b of document.querySelectorAll('.ordbtn')) b.onclick = () => openOrder(b.dataset.cover);
-  $('#tidyBtn').onclick = () => openTidy(); $('#exBtn').onclick = () => openExport();
+  $('#tidyBtn').onclick = () => openTidy(); $('#findBtn').onclick = () => openFind(); rememberPlace(); $('#exBtn').onclick = () => openExport();
   for (const b of document.querySelectorAll('.row')) b.onclick = () => { S.backTo = null; S.flash = null; S.pageKey = b.dataset.k; S.view = 'page'; S.mode = pageByKey(S.pageKey).cols ? 'items' : 'grid'; render(); scrollTo(0, 0); };
 }
 
 function renderPage() {
-  const p = pageByKey(S.pageKey); const cb = S.cb; setHeader(p);
+  const p = pageByKey(S.pageKey); const cb = S.cb; setHeader(p); rememberPlace();
   if (!p.cols && S.mode === 'items') S.mode = 'grid';
   const tb = (m, l) => `<button aria-pressed="${S.mode === m}" data-m="${m}">${l}</button>`;
   let html = `<div class="tabs">${p.cols ? tb('items', 'チェック項目') : ''}${tb('grid', '表で編集')}${tb('preview', 'プレビュー')}</div>`;

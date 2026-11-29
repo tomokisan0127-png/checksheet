@@ -5,7 +5,7 @@ index.html を直接直したあとに実行すると、src/ が最新になる�
 import re, os, sys, shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAMES = ['00_core', '01_dialog', '02_file', '03_ops', '04_screens', '05_check', '06_preview', '07_library',
-         '08_move', '09_tidy', '10_diff', '11_fig', '12_export', '13_save', '14_boot']
+         '08_move', '09_tidy', '10_diff', '11_fig', '12_export', '13_save', '13a_tools', '14_boot']
 MARK = '/* ---------- '
 
 def main():

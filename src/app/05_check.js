@@ -380,10 +380,12 @@ function renderAiTab(tg) {
   $('#aiLoad').onclick = () => {
     A.raw = $('#aiRes').value;
     if (A.sig && A.sig !== sigOf(tg)) { $('#aiMsg').innerHTML = '<p class="err">依頼文をコピーしたあとに、範囲かシートの中身が変わっています。もう一度「AIへの依頼文をコピー」からやり直してください。</p>'; return; }
-    try { const o = parseAi(A.raw); const b = buildAll(o, tg); A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
+    try { const o = parseAi(A.raw); const b = buildAll(o, tg); const got = new Set(o.items.filter(x => x && x.id != null).map(x => String(x.id))); A.miss = A.mode === 'text' || A.mode === 'both' ? tg.filter(t => !got.has(t.id)) : []; A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
     catch (e) { $('#aiMsg').innerHTML = /^AIからの返事/.test(e.message) ? `<p class="err">${esc(e.message)}。図面を添付してから、もう一度依頼してください。</p>` : `<p class="err">読み込めませんでした：${esc(e.message)}。AIの返事を最初から最後まで全部貼り付けてください。</p>`; }
   };
   if (A.res && A.resSig !== sigOf(tg)) { A.res = null; $('#aiMsg').innerHTML = '<p class="err">シートが変わったため、前の結果は消しました。必要ならもう一度依頼してください。</p>'; }
+  // 「全項目を返して」と頼んでいるのに返ってこなかった項目は、黙って捨てずに知らせる
+  if (A.res && A.miss && A.miss.length) { const by = byKey(A.miss); $('#aiMsg').innerHTML = `<p class="err"><b>AIの返事に ${A.miss.length}件の項目がありませんでした</b>（対象 ${tg.length}件中）。返事が途中で切れた可能性があります。この項目はチェックされていません。<br>${[...by.values()].slice(0, 8).map(ts => `${esc(ts[0].page)} No.${ts.map(t => esc(t.no || '-')).join(',')}`).join('<br>')}${by.size > 8 ? `<br>ほか${by.size - 8}ページ` : ''}<br>${A.scope === 'page' ? 'もう一度依頼してください。' : '範囲を「このページだけ」などに絞って、もう一度依頼してください。'}</p>`; }
   if (A.res) showResults(A.res, { empty: A.mode === 'drawing' ? '図面と食い違う点・抜けは見つかりませんでした。' : '直すところ・気になる点はありませんでした。', tags: A.tags, drawings: A.drawings });
 }
 function drawNos(tg) {
