@@ -37,7 +37,7 @@ async function save() {
     await rebuild();
     busy(false);
     const okd = await deliver(blob, name);
-    if (okd && d.commit && LIB.id) { busy(true); await tick(); try { await libCommit(bytes); toast('保存しました。この版をこの端末の最新にしました'); } catch (e) { console.error(e); } busy(false); render(); }
+    if (okd && d.commit && LIB.id) { busy(true); await tick(); try { await libCommit(bytes); toast('保存しました。この版をこの端末の最新にしました'); } catch (e) { console.error(e); toast('Excelは保存しましたが、この端末の最新版にはできませんでした（今までの変更はそのまま残っています）'); } busy(false); render(); }
   } catch (e) { busy(false); console.error(e); toast('保存できませんでした：' + e.message); }
 }
 let DL = null;

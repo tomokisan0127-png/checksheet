@@ -1465,7 +1465,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 const S = { orig: null, fileName: '', bk: null, cb: null, ops: [], view: 'home', pageKey: null, mode: 'items', q: '' };
-let today = XLS.util.dotDate(new Date()); const REAL_TODAY = today;
+let today = XLS.util.dotDate(new Date()); const nowDay = () => XLS.util.dotDate(new Date());
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
 function busy(on) { $('#busy').classList.toggle('on', on); }
@@ -1536,11 +1536,11 @@ function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const
 function label(p) { const cb = S.cb; const no = cb.pageNo(p), t = cb.totalOf(p); const pre = p.toc ? p.toc.replace(/目次/, '') : ''; return no ? `${pre}${no}/${t || '?'}` : p.sheet.name.trim(); }
 // 操作した日付を操作ログに残し、やり直し（再生）でも同じ日付のメモになるようにする
 function apply(op, replay) {
-  if (!op.day) op.day = REAL_TODAY;
+  if (!op.day) op.day = nowDay(); // 操作したその日の日付（開いたまま日をまたいでもずれない）
   if (op.key && !pageByKey(op.key)) throw new Error('対象のページが見つかりません');
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(op.day); const keep = S.cb.today;
   today = op.day; if (m) S.cb.today = new Date(+m[1], +m[2] - 1, +m[3]);
-  try { return apply0(op, replay); } finally { today = REAL_TODAY; S.cb.today = keep; }
+  try { return apply0(op, replay); } finally { today = nowDay(); S.cb.today = new Date(); }
 }
 function apply0(op, replay) {
   const cb = S.cb, b = S.bk; let p = op.key ? pageByKey(op.key) : null; let res = null;
@@ -3094,9 +3094,11 @@ const O_title = op => { const O = origReady(); return O ? O.cb.title(op) : ''; }
 // 保存画面：改訂履歴の項目ごとに、何を変えたかを出す
 function revDiffHtml(e, i, list) {
   if (e.proc === 'ページの順番') { const rn = list.filter(c => c.renum); return rn.length ? `<details class="bfd"><summary>何を変えたか見る（${rn.length}ページ）</summary>${rn.map(c => `<div class="bf chg">${esc(S.cb.title(c.p))}　<b>${esc(c.renum)}</b></div>`).join('')}<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc('ページ順番変更：' + rn.slice(0, 6).map(c => S.cb.title(c.p) + ' ' + c.renum).join('、') + (rn.length > 6 ? ` ほか${rn.length - 6}ページ` : ''))}">変更内容に書き込む</button></div></details>` : ''; }
-  const c = list.find(x => (x.p ? S.cb.title(x.p) : O_title(x.op)) === e.proc); if (!c) return '';
-  const n = c.n; const sum = c.rows.length ? rowsSummary(c.rows) : '';
-  return `<details class="bfd"><summary>何を変えたか見る${n ? `（${n}件）` : ''}</summary>${pageChangeHtml(c, { limit: 30 })}${sum ? `<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc(e.content + '：' + sum)}">この内容を「変更内容」に書き込む</button></div>` : ''}</details>`;
+  // 改訂履歴は工程名ごとにまとめるので、同じ名前のページが複数あれば全部の変更を並べる（取り違えないように）
+  const cs = list.filter(x => (x.p ? S.cb.title(x.p) : O_title(x.op)) === e.proc); if (!cs.length) return '';
+  const n = cs.reduce((a, c) => a + (c.n || 0), 0); const rows = cs.flatMap(c => c.rows); const sum = rows.length ? rowsSummary(rows) : '';
+  const body = cs.map(c => (cs.length > 1 ? `<div class="meta" style="margin-top:6px">${esc(c.p ? label(c.p) : '削除したページ')}</div>` : '') + pageChangeHtml(c, { limit: 30 })).join('');
+  return `<details class="bfd"><summary>何を変えたか見る${n ? `（${n}件）` : ''}</summary>${body}${sum ? `<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc(e.content + '：' + sum)}">この内容を「変更内容」に書き込む</button></div>` : ''}</details>`;
 }
 function bindRevDiff() { for (const b of document.querySelectorAll('#dlgB [data-rs]')) b.onclick = () => { const t = document.getElementById('f_content' + b.dataset.rs); if (t) { t.value = b.dataset.sum; t.dispatchEvent(new Event('input')); toast('変更内容に書き込みました。必要なら短く直してください'); } }; }
 /* ---------- 図・表エディタ（絵にしてページに貼る） ---------- */
@@ -3513,7 +3515,7 @@ async function save() {
     await rebuild();
     busy(false);
     const okd = await deliver(blob, name);
-    if (okd && d.commit && LIB.id) { busy(true); await tick(); try { await libCommit(bytes); toast('保存しました。この版をこの端末の最新にしました'); } catch (e) { console.error(e); } busy(false); render(); }
+    if (okd && d.commit && LIB.id) { busy(true); await tick(); try { await libCommit(bytes); toast('保存しました。この版をこの端末の最新にしました'); } catch (e) { console.error(e); toast('Excelは保存しましたが、この端末の最新版にはできませんでした（今までの変更はそのまま残っています）'); } busy(false); render(); }
   } catch (e) { busy(false); console.error(e); toast('保存できませんでした：' + e.message); }
 }
 let DL = null;

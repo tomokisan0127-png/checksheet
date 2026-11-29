@@ -111,8 +111,10 @@ const O_title = op => { const O = origReady(); return O ? O.cb.title(op) : ''; }
 // 保存画面：改訂履歴の項目ごとに、何を変えたかを出す
 function revDiffHtml(e, i, list) {
   if (e.proc === 'ページの順番') { const rn = list.filter(c => c.renum); return rn.length ? `<details class="bfd"><summary>何を変えたか見る（${rn.length}ページ）</summary>${rn.map(c => `<div class="bf chg">${esc(S.cb.title(c.p))}　<b>${esc(c.renum)}</b></div>`).join('')}<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc('ページ順番変更：' + rn.slice(0, 6).map(c => S.cb.title(c.p) + ' ' + c.renum).join('、') + (rn.length > 6 ? ` ほか${rn.length - 6}ページ` : ''))}">変更内容に書き込む</button></div></details>` : ''; }
-  const c = list.find(x => (x.p ? S.cb.title(x.p) : O_title(x.op)) === e.proc); if (!c) return '';
-  const n = c.n; const sum = c.rows.length ? rowsSummary(c.rows) : '';
-  return `<details class="bfd"><summary>何を変えたか見る${n ? `（${n}件）` : ''}</summary>${pageChangeHtml(c, { limit: 30 })}${sum ? `<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc(e.content + '：' + sum)}">この内容を「変更内容」に書き込む</button></div>` : ''}</details>`;
+  // 改訂履歴は工程名ごとにまとめるので、同じ名前のページが複数あれば全部の変更を並べる（取り違えないように）
+  const cs = list.filter(x => (x.p ? S.cb.title(x.p) : O_title(x.op)) === e.proc); if (!cs.length) return '';
+  const n = cs.reduce((a, c) => a + (c.n || 0), 0); const rows = cs.flatMap(c => c.rows); const sum = rows.length ? rowsSummary(rows) : '';
+  const body = cs.map(c => (cs.length > 1 ? `<div class="meta" style="margin-top:6px">${esc(c.p ? label(c.p) : '削除したページ')}</div>` : '') + pageChangeHtml(c, { limit: 30 })).join('');
+  return `<details class="bfd"><summary>何を変えたか見る${n ? `（${n}件）` : ''}</summary>${body}${sum ? `<div class="acts"><button type="button" class="sm" data-rs="${i}" data-sum="${esc(e.content + '：' + sum)}">この内容を「変更内容」に書き込む</button></div>` : ''}</details>`;
 }
 function bindRevDiff() { for (const b of document.querySelectorAll('#dlgB [data-rs]')) b.onclick = () => { const t = document.getElementById('f_content' + b.dataset.rs); if (t) { t.value = b.dataset.sum; t.dispatchEvent(new Event('input')); toast('変更内容に書き込みました。必要なら短く直してください'); } }; }
