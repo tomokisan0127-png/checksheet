@@ -1,8 +1,16 @@
 /* ---------- 操作（記録して元に戻せるように） ---------- */
 const key = p => p.sheet.name + '#' + p.start;
-function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const sh = S.bk.sheet(k.slice(0, i)); if (!sh || !sh.pages) return null; const st = +k.slice(i + 1); return sh.pages.find(p => p.start === st) || sh.pages[0]; }
+function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const sh = S.bk.sheet(k.slice(0, i)); if (!sh || !sh.pages) return null; const st = +k.slice(i + 1); return sh.pages.find(p => p.start === st) || (sh.pages.length === 1 ? sh.pages[0] : null); }
 function label(p) { const cb = S.cb; const no = cb.pageNo(p), t = cb.totalOf(p); const pre = p.toc ? p.toc.replace(/目次/, '') : ''; return no ? `${pre}${no}/${t || '?'}` : p.sheet.name.trim(); }
+// 操作した日付を操作ログに残し、やり直し（再生）でも同じ日付のメモになるようにする
 function apply(op, replay) {
+  if (!op.day) op.day = REAL_TODAY;
+  if (op.key && !pageByKey(op.key)) throw new Error('対象のページが見つかりません');
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(op.day); const keep = S.cb.today;
+  today = op.day; if (m) S.cb.today = new Date(+m[1], +m[2] - 1, +m[3]);
+  try { return apply0(op, replay); } finally { today = REAL_TODAY; S.cb.today = keep; }
+}
+function apply0(op, replay) {
   const cb = S.cb, b = S.bk; let p = op.key ? pageByKey(op.key) : null; let res = null;
   switch (op.t) {
     case 'edit': cb.writeItem(p, p.items[op.i], op.d, '変更'); break;
@@ -38,15 +46,18 @@ async function run(op, info) {
     if (res) S.pageKey = key(res);
     if (op.t === 'delPage') { S.view = 'home'; S.pageKey = null; }
     if (op.t === 'addPage' && res) op.info.label = label(res), op.info.title = op.v;
-  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); }
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   busy(false); render();
 }
 async function undo() {
   if (!S.ops.length) return;
   busy(true); await tick();
   const op = S.ops.pop(); persistOps();
-  await rebuild();
-  if (S.pageKey && !pageByKey(S.pageKey)) { S.view = 'home'; S.pageKey = null; }
-  if (op.t === 'delPage' && op.key) { S.pageKey = op.key; S.view = 'page'; }
-  busy(false); render(); toast('ひとつ前に戻しました');
+  try {
+    await rebuild();
+    if (S.pageKey && !pageByKey(S.pageKey)) { S.view = 'home'; S.pageKey = null; }
+    if (op.t === 'delPage' && op.key) { S.pageKey = op.key; S.view = 'page'; }
+    toast('ひとつ前に戻しました');
+  } catch (e) { console.error(e); toast('戻せませんでした：' + e.message); }
+  finally { busy(false); render(); }
 }

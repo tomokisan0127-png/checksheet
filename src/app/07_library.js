@@ -28,6 +28,8 @@ const DB = {
   get(k) { return this.tx('readonly', s => s.get(k)); },
   put(k, v) { return this.tx('readwrite', s => s.put(v, k)); },
   del(k) { return this.tx('readwrite', s => s.delete(k)); },
+  // いくつかの書き込みを1回でまとめて行う（途中で失敗したら全部取り消される）
+  putMany(list) { return this.tx('readwrite', s => { let r = null; for (const [k, v] of list) r = v === undefined ? s.delete(k) : s.put(v, k); return r; }); },
 };
 const LIB = { list: [], id: null };
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -39,17 +41,22 @@ const fmtTime = t => { if (!t) return ''; const d = new Date(t); return `${d.get
 async function libIndex() { try { LIB.list = (await DB.get('index')) || []; } catch (e) { console.error(e); LIB.list = []; } return LIB.list; }
 async function libSaveIndex() { await DB.put('index', LIB.list); }
 
-let persistH = null;
+// 操作のたびに、その時点の操作ログを（少し待ってから）保存する。切り替えの前には flushPersist で必ず書き終える
+let persistH = null, persistJob = null;
 function persistOps() {
   if (!LIB.id) return; clearTimeout(persistH);
-  persistH = setTimeout(async () => {
+  const id = LIB.id, ops = JSON.parse(JSON.stringify(S.ops)), doc = curDoc();
+  persistJob = async () => {
+    persistJob = null;
     try {
-      await DB.put('ops:' + LIB.id, JSON.parse(JSON.stringify(S.ops)));
-      const e = libCur(); if (e) { e.opsN = S.ops.length; e.updatedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
+      const e = LIB.list.find(x => x.id === id); if (e) { e.opsN = ops.length; e.updatedAt = Date.now(); e.doc = doc || e.doc; }
+      await DB.putMany([['ops:' + id, ops], ['index', LIB.list]]);
       S.unsaved = false;
     } catch (err) { console.error(err); if (!S.unsaved) toast('この端末への保存に失敗しました。Excelに保存しておいてください'); S.unsaved = true; }
-  }, 250);
+  };
+  persistH = setTimeout(() => persistJob && persistJob(), 250);
 }
+async function flushPersist() { clearTimeout(persistH); if (persistJob) await persistJob(); }
 // 新しく開いたExcelを保存（同じ文書番号のものがあれば置き換えるか聞く）
 async function libAdopt(buf) {
   const doc = curDoc(); const base = docBase(doc);
@@ -60,21 +67,20 @@ async function libAdopt(buf) {
     if (!r.v) return false;
     if (r.v === 'rep') { id = same.id; name = same.name; }
   }
-  await DB.put('file:' + id, { orig: buf, fileName: S.fileName });
-  await DB.put('ops:' + id, []);
   const e = { id, name, fileName: S.fileName, doc, opsN: 0, updatedAt: Date.now(), openedAt: Date.now() };
-  const i = LIB.list.findIndex(x => x.id === id); if (i >= 0) LIB.list[i] = { ...LIB.list[i], ...e }; else LIB.list.unshift(e);
-  await libSaveIndex(); LIB.id = id; await DB.put('active', id);
+  const list = LIB.list.slice(); const i = list.findIndex(x => x.id === id); if (i >= 0) list[i] = { ...list[i], ...e }; else list.unshift(e);
+  await DB.putMany([['file:' + id, { orig: buf, fileName: S.fileName }], ['ops:' + id, []], ['index', list], ['active', id]]);
+  LIB.list = list; LIB.id = id;
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (x) { }
   return true;
 }
 async function libOpen(id) {
-  busy(true); await tick();
+  await flushPersist(); busy(true); await tick();
   try {
     const f = await DB.get('file:' + id); if (!f || !f.orig) throw new Error('保存データが見つかりません');
     const ops = (await DB.get('ops:' + id)) || [];
     S.orig = f.orig; S.fileName = f.fileName || ''; S.ops = ops; S.ai = null; S.pageKey = null; S.backTo = null;
-    await rebuild(); LIB.id = id; await DB.put('active', id);
+    const prev = LIB.id; LIB.id = id; try { await rebuild(); } catch (e) { LIB.id = prev; throw e; } await DB.put('active', id);
     const e = libCur(); if (e) { e.openedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
     S.view = 'home'; busy(false); render(); scrollTo(0, 0); return true;
   } catch (err) { console.error(err); busy(false); toast('開けませんでした：' + err.message); return false; }
@@ -82,11 +88,11 @@ async function libOpen(id) {
 // Excelに保存したら、その版をこの端末の最新にする
 async function libCommit(bytes) {
   if (!LIB.id) return;
-  const buf = toBuf(bytes);
-  await DB.put('file:' + LIB.id, { orig: buf, fileName: S.fileName });
-  await DB.put('ops:' + LIB.id, []);
-  S.orig = buf; S.ops = []; await rebuild();
-  const e = libCur(); if (e) { e.opsN = 0; e.doc = curDoc() || e.doc; e.updatedAt = e.savedAt = Date.now(); await libSaveIndex(); }
+  await flushPersist(); const buf = toBuf(bytes);
+  const bk = await XLS.Book.open(buf.slice(0), JSZip); const doc = (() => { const d = new XLS.CheckBook(bk).docCell(); return d ? String(d.value || '').trim() : ''; })();
+  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now() } : x);
+  await DB.putMany([['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
+  LIB.list = list; S.orig = buf; S.ops = []; await rebuild();
 }
 function libRowsHtml(sel) {
   return LIB.list.map(x => `<div class="lib${x.id === sel ? ' cur' : ''}"><button class="row libo" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.name)}</b>${x.id === sel ? ' <span class="badge lo">表示中</span>' : ''}<small>${esc(x.doc || x.fileName || '')}　${x.opsN ? `<span style="color:var(--red);font-weight:700">未保存の変更 ${x.opsN}件</span>` : '変更なし'}${x.savedAt ? `　Excel保存 ${esc(fmtTime(x.savedAt))}` : ''}</small></span></button><button class="ghost ic libm" data-id="${esc(x.id)}" aria-label="名前の変更・削除"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join('');
@@ -97,8 +103,9 @@ async function libMenu(id) {
   if (r.v === 'ok' && r.data.name.trim()) { e.name = r.data.name.trim(); await libSaveIndex(); toast('名前を変えました'); }
   if (r.v === 'del') {
     if (!(await ask('削除', `「${e.name}」をこの端末から削除します。${e.opsN ? `Excelに保存していない変更 ${e.opsN} 件も消えます。` : ''}元のExcelファイルは消えません。`, '削除する', 'danger'))) return;
-    await DB.del('file:' + id); await DB.del('ops:' + id); LIB.list = LIB.list.filter(x => x.id !== id); await libSaveIndex();
-    if (LIB.id === id) { LIB.id = null; await DB.del('active'); S.orig = null; S.ops = []; S.view = 'start'; }
+    const list = LIB.list.filter(x => x.id !== id);
+    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
+    LIB.list = list; if (LIB.id === id) { LIB.id = null; S.orig = null; S.ops = []; S.view = 'start'; }
     toast('削除しました');
   }
 }
@@ -116,7 +123,7 @@ async function libDialog() {
   if (!pick) return;
   if (pick.open) { if (pick.open !== LIB.id) await libOpen(pick.open); else { S.view = 'home'; render(); } return; }
   if (pick.menu) { await libMenu(pick.menu); render(); return libDialog(); }
-  if (pick.neu) { S.view = 'start'; render(); $('#file').click(); }
+  if (pick.neu) { await flushPersist(); S.view = 'start'; render(); $('#file').click(); }
 }
 async function libBoot() {
   try {

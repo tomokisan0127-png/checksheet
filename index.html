@@ -453,7 +453,7 @@ class Book {
       this._normSheet(sh);
     }
     // drawings / comments を先読み
-    for (const sh of this.sheets) if (!sh.chart) for (const r of this._sheetRels(sh)) { const t = r.getAttribute('Type'); if (/(drawing|vmlDrawing|comments)$/.test(t) && r.getAttribute('TargetMode') !== 'External') { const dp = relPath(sh.path, r.getAttribute('Target')); await get(dp); if (/\/drawing$/.test(t)) await get(relsOf(dp)); } }
+    for (const sh of this.sheets) if (!sh.chart) for (const r of this._sheetRels(sh)) { const t = r.getAttribute('Type'); if (/(drawing|vmlDrawing|comments|\/table)$/.test(t) && r.getAttribute('TargetMode') !== 'External') { const dp = relPath(sh.path, r.getAttribute('Target')); await get(dp); if (/\/drawing$/.test(t)) await get(relsOf(dp)); } }
     for (const r of kids(this.wbRels.documentElement)) if (/calcChain$/.test(r.getAttribute('Type'))) this._calcChain = r;
   }
   _sheetRels(sh) { return sh.rels ? kids(sh.rels.documentElement, 'Relationship') : []; }
@@ -517,7 +517,7 @@ class Book {
   set(sh, r, c, value, opt = {}) {
     this.touch(sh.path);
     const cell = this.ensureCell(sh, r, c);
-    const prevNum = !cell.getAttribute('t') && kid(cell, 'v');
+    const prevNum = (!cell.getAttribute('t') || cell.getAttribute('t') === 'n') && kid(cell, 'v');
     const prevSi = cell.getAttribute('t') === 's' && kid(cell, 'v') ? this.sstSi[+txt(kid(cell, 'v'))] || null : null;
     while (cell.firstChild) cell.removeChild(cell.firstChild);
     cell.removeAttribute('t');
@@ -607,6 +607,8 @@ class Book {
       const cnt = kids(mc, 'mergeCell').length; if (!cnt) root.removeChild(mc); else mc.setAttribute('count', cnt);
     }
     for (const name of ['conditionalFormatting', 'dataValidation', 'selection', 'protectedRange']) for (const e of all(root, name)) if (e.getAttribute('sqref')) { const s = adjSqref(e.getAttribute('sqref'), at, n); if (s) e.setAttribute('sqref', s); else if (name !== 'selection') e.parentNode.removeChild(e); else e.setAttribute('sqref', 'A1'); }
+    for (const e of all(root, 'autoFilter')) { const g = e.getAttribute('ref') && adjRange(pRange(e.getAttribute('ref')), at, n); if (g) e.setAttribute('ref', aRange(g)); else e.parentNode.removeChild(e); }
+    for (const r of this._sheetRels(sh)) if (/\/table$/.test(r.getAttribute('Type'))) { const tp = relPath(sh.path, r.getAttribute('Target')); const td = this.parts[tp]; if (!td) continue; const tr0 = td.documentElement; const g = tr0.getAttribute('ref') && adjRange(pRange(tr0.getAttribute('ref')), at, n); if (g) { tr0.setAttribute('ref', aRange(g)); for (const af of all(tr0, 'autoFilter')) af.setAttribute('ref', aRange(g)); this.touch(tp); } }
     for (const e of all(root, 'selection')) if (e.getAttribute('activeCell')) { const s = adjSqref(e.getAttribute('activeCell'), at, n); e.setAttribute('activeCell', s || 'A1'); }
     for (const e of all(root, 'hyperlink')) { const s = adjSqref(e.getAttribute('ref') || '', at, n); if (s) e.setAttribute('ref', s); else e.parentNode.removeChild(e); }
     for (const e of all(root, 'pane')) if (e.getAttribute('topLeftCell')) { const s = adjSqref(e.getAttribute('topLeftCell'), at, n); e.setAttribute('topLeftCell', s || 'A1'); }
@@ -647,7 +649,7 @@ class Book {
       const fr = kid(from, 'row'), tr = to ? kid(to, 'row') : null;
       const r1 = +txt(fr), r2 = tr ? +txt(tr) : r1;
       if (n > 0) { if (r1 >= a0) fr.textContent = r1 + n; if (tr && r2 >= a0) tr.textContent = r2 + n; continue; }
-      if (r1 >= a0 && r1 <= e0) { anc.parentNode.removeChild(anc); continue; }
+      if (r1 >= a0 && r1 <= e0) { if (tr && r2 > e0) { fr.textContent = a0; const ro = kid(from, 'rowOff'); if (ro) ro.textContent = '0'; tr.textContent = r2 - k; continue; } anc.parentNode.removeChild(anc); continue; }
       if (r1 > e0) fr.textContent = r1 - k;
       if (tr) { if (r2 > e0) tr.textContent = r2 - k; else if (r2 >= a0) tr.textContent = a0; }
     }
@@ -1187,7 +1189,7 @@ class CheckBook {
     if (p.start > 1) b.shiftRows(ns, 1, -(p.start - 1));
     for (const br of b.rowBreaks(ns)) { /* 1 ページなので改ページ不要 */ }
     const rb = kid(ns.doc.documentElement, 'rowBreaks'); if (rb) rb.parentNode.removeChild(rb);
-    const pa = b.printArea(ns); if (pa) b.setPrintAreaEnd(ns, p.end - p.start + 1);
+    const pa0 = b.printArea(sh); if (pa0) b.setPrintArea(ns, { r1: 1, c1: pa0.c1, r2: Math.max(1, p.end - p.start + 1), c2: pa0.c2 });
     this.analyze();
     const np = ns.pages[0];
     // ページ番号と目次
@@ -1463,7 +1465,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 const S = { orig: null, fileName: '', bk: null, cb: null, ops: [], view: 'home', pageKey: null, mode: 'items', q: '' };
-const today = XLS.util.dotDate(new Date());
+let today = XLS.util.dotDate(new Date()); const REAL_TODAY = today;
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
 function busy(on) { $('#busy').classList.toggle('on', on); }
@@ -1521,14 +1523,26 @@ async function openFile(f) {
 async function rebuild() {
   S.bk = await XLS.Book.open(S.orig.slice(0), JSZip);
   S.cb = new XLS.CheckBook(S.bk);
-  for (const op of S.ops) apply(op, true);
+  // 途中の操作が再現できなかったときは、そこまでで止めて知らせる（間違ったページに書き込まないように）
+  for (let i = 0; i < S.ops.length; i++) {
+    try { apply(S.ops[i], true); }
+    catch (e) { console.error(e); const n = S.ops.length - i; S.ops = S.ops.slice(0, i); if (typeof persistOps === 'function') persistOps(); setTimeout(() => toast(`変更のうち最後の${n}件を再現できなかったため、取り消しました`), 0); S.bk = await XLS.Book.open(S.orig.slice(0), JSZip); S.cb = new XLS.CheckBook(S.bk); for (const op of S.ops) apply(op, true); break; }
+  }
 }
 
 /* ---------- 操作（記録して元に戻せるように） ---------- */
 const key = p => p.sheet.name + '#' + p.start;
-function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const sh = S.bk.sheet(k.slice(0, i)); if (!sh || !sh.pages) return null; const st = +k.slice(i + 1); return sh.pages.find(p => p.start === st) || sh.pages[0]; }
+function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const sh = S.bk.sheet(k.slice(0, i)); if (!sh || !sh.pages) return null; const st = +k.slice(i + 1); return sh.pages.find(p => p.start === st) || (sh.pages.length === 1 ? sh.pages[0] : null); }
 function label(p) { const cb = S.cb; const no = cb.pageNo(p), t = cb.totalOf(p); const pre = p.toc ? p.toc.replace(/目次/, '') : ''; return no ? `${pre}${no}/${t || '?'}` : p.sheet.name.trim(); }
+// 操作した日付を操作ログに残し、やり直し（再生）でも同じ日付のメモになるようにする
 function apply(op, replay) {
+  if (!op.day) op.day = REAL_TODAY;
+  if (op.key && !pageByKey(op.key)) throw new Error('対象のページが見つかりません');
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(op.day); const keep = S.cb.today;
+  today = op.day; if (m) S.cb.today = new Date(+m[1], +m[2] - 1, +m[3]);
+  try { return apply0(op, replay); } finally { today = REAL_TODAY; S.cb.today = keep; }
+}
+function apply0(op, replay) {
   const cb = S.cb, b = S.bk; let p = op.key ? pageByKey(op.key) : null; let res = null;
   switch (op.t) {
     case 'edit': cb.writeItem(p, p.items[op.i], op.d, '変更'); break;
@@ -1564,17 +1578,20 @@ async function run(op, info) {
     if (res) S.pageKey = key(res);
     if (op.t === 'delPage') { S.view = 'home'; S.pageKey = null; }
     if (op.t === 'addPage' && res) op.info.label = label(res), op.info.title = op.v;
-  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); }
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   busy(false); render();
 }
 async function undo() {
   if (!S.ops.length) return;
   busy(true); await tick();
   const op = S.ops.pop(); persistOps();
-  await rebuild();
-  if (S.pageKey && !pageByKey(S.pageKey)) { S.view = 'home'; S.pageKey = null; }
-  if (op.t === 'delPage' && op.key) { S.pageKey = op.key; S.view = 'page'; }
-  busy(false); render(); toast('ひとつ前に戻しました');
+  try {
+    await rebuild();
+    if (S.pageKey && !pageByKey(S.pageKey)) { S.view = 'home'; S.pageKey = null; }
+    if (op.t === 'delPage' && op.key) { S.pageKey = op.key; S.view = 'page'; }
+    toast('ひとつ前に戻しました');
+  } catch (e) { console.error(e); toast('戻せませんでした：' + e.message); }
+  finally { busy(false); render(); }
 }
 
 /* ---------- 画面 ---------- */
@@ -1790,7 +1807,13 @@ function diffHtml(a, b) {
   while (i < n) push('d', a[i++]); while (j < m) push('i', b[j++]); push('x', '');
   return out;
 }
-const toks = s => (String(s || '').normalize('NFKC').match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*/g) || []).sort().join('|');
+// 数字とその単位（本・個・mm など）をまとめて取り出す。漢数字（四本など）も数字にそろえて比べる
+const KANJI_N = { '〇': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+const kanNum = k => { let n = 0, cur = 0; for (const ch of k) { if (ch in KANJI_N) cur = KANJI_N[ch]; else { const u = { '十': 10, '百': 100, '千': 1000 }[ch]; n += (cur || 1) * u; cur = 0; } } return String(n + cur); };
+const UNIT_EQ = [[/^(ミリ|ﾐﾘ)$/, 'mm'], [/^(センチ)$/, 'cm'], [/^(ヶ所|ケ所|か所|カ所|ヵ所|箇所)$/, '箇所'], [/^度$/, '°'], [/^(キロ)$/, 'kg']];
+const toks = s => { const t = String(s || '').normalize('NFKC').replace(/[〇一二三四五六七八九十百千]+(?=\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|箇|段|列|組|式|対|台|セット))/g, kanNum);
+  return (t.match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*(?:\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|段|列|組|式|対|台|セット|ミリ|センチ|キロ|度|秒|分|時間))?/g) || [])
+    .map(x => { const m = /^(.*?\d[A-Za-z0-9.\-\/φ×°~～]*)\s*(\D*)$/.exec(x); if (!m || !m[2]) return x; let u = m[2]; for (const [re, v] of UNIT_EQ) if (re.test(u)) u = v; return m[1] + u; }).sort().join('|'); };
 /* ---------- 文章・内容チェック ---------- */
 const LV = { '要確認': 'hi', '注意': 'md', '提案': 'lo' };
 const LV_ORDER = { hi: 0, md: 1, lo: 2, ed: 3 };
@@ -2296,6 +2319,7 @@ function showResults(R, opt) {
   $('#ckNone').onclick = () => { R.forEach(r => { r.on = false; (r.fixes || []).forEach(x => x.on = false); }); showResults(R, opt); };
   $('#ckApply').onclick = async () => {
     const m = new Map(); const struct = []; let bad = null;
+    for (const r of R) if (r.on && r.kind === 'edit' && r.changed && (hasBl(r.item) || hasBl(r.std))) { await modal({ title: '□□ が残っています', body: `<p>${esc(tLabel(r.t))} の文言に「□□」が残っています。「✎ 文言を直す」で埋めてから反映してください。</p>`, buttons: ['|', { label: 'わかった', cls: 'pri' }] }); return; }
     for (const r of R) if (r.on && r.kind === 'edit' && r.changed) m.set(r.t.key + '#' + r.t.i, { t: r.t, d: { item: r.item, std: r.std }, kind: '文言修正' });
     for (const r of R) for (const x of r.fixes || []) {
       if (!x.on) continue; const k = x.t.key + '#' + x.t.i;
@@ -2326,7 +2350,7 @@ async function runBatch(edits, struct) {
       if (x.del) { const op = { t: 'del', key: key(p), i: x.t.i, info: { kind: '削除', title: S.cb.title(p), label: label(p), toc: p.toc, example: p.example } }; apply(op, false); S.ops.push(op); continue; }
       for (let j = x.adds.length - 1; j >= 0; j--) { const p2 = pageByKey(x.t.key); const d = { item: x.adds[j].item }; if (p2.cols.std) d.std = x.adds[j].std; const op = { t: 'add', key: key(p2), i: x.t.i, d, info: { kind: '追加', title: S.cb.title(p2), label: label(p2), toc: p2.toc, example: p2.example } }; apply(op, false); S.ops.push(op); }
     }
-  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); }
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   persistOps(); busy(false); render();
 }
 function tagsHtml(tags) {
@@ -2399,7 +2423,7 @@ function previewHtml(p, B = S.bk, mark = null) {
   const cw = {}; for (const c of xch(x1(root, 'cols'), 'col')) { const w = c.getAttribute('hidden') === '1' ? 0 : +(c.getAttribute('width') || dW); for (let i = +c.getAttribute('min'); i <= Math.min(+c.getAttribute('max'), 200); i++) cw[i] = w; }
   let c1 = pa ? pa.c1 : 1, c2 = pa ? pa.c2 : 1;
   if (!pa) for (let r = p.start; r <= p.end; r++) { const row = b.rows(sh).get(r); if (!row) continue; for (const ce of xch(row, 'c')) { const rc = XLS.util.pRef(ce.getAttribute('r')); if (b.val(sh, r, rc.c) !== '') c2 = Math.max(c2, rc.c); } }
-  c2 = Math.min(c2, 60);
+  const cut = c2 > 60; c2 = Math.min(c2, 60);
   let r1 = Math.max(p.start, pa ? pa.r1 : p.start), r2 = Math.min(p.end, pa ? pa.r2 : p.end);
   const px = w => Math.round(w * 7 + (w > 0 ? 5 : 0));
   const cols = []; for (let c = c1; c <= c2; c++) cols.push({ c, w: px(cw[c] != null ? cw[c] : dW) });
@@ -2436,7 +2460,7 @@ function previewHtml(p, B = S.bk, mark = null) {
     if (!(w > 0 && hh > 0)) continue;
     imgs += `<img class="pvimg" alt="" data-media="${esc(pc.media)}" data-bk="${bkTag}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${hh.toFixed(1)}px">`;
   }
-  return { html: `<div class="pvbox" style="position:relative;width:${W}px">` + h + '</tbody></table>' + imgs + '</div>', W };
+  return { html: `<div class="pvbox" style="position:relative;width:${W}px">` + h + '</tbody></table>' + imgs + '</div>' + (cut ? '<p class="meta" style="padding:4px 8px">※列が多いため、60列目までを表示しています。</p>' : ''), W };
 }
 function renderPreview(p) {
   const fit = S.pvFit !== false, mark = S.pvMark !== false, md = S.pvMode || 'after';
@@ -2492,6 +2516,8 @@ const DB = {
   get(k) { return this.tx('readonly', s => s.get(k)); },
   put(k, v) { return this.tx('readwrite', s => s.put(v, k)); },
   del(k) { return this.tx('readwrite', s => s.delete(k)); },
+  // いくつかの書き込みを1回でまとめて行う（途中で失敗したら全部取り消される）
+  putMany(list) { return this.tx('readwrite', s => { let r = null; for (const [k, v] of list) r = v === undefined ? s.delete(k) : s.put(v, k); return r; }); },
 };
 const LIB = { list: [], id: null };
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2503,17 +2529,22 @@ const fmtTime = t => { if (!t) return ''; const d = new Date(t); return `${d.get
 async function libIndex() { try { LIB.list = (await DB.get('index')) || []; } catch (e) { console.error(e); LIB.list = []; } return LIB.list; }
 async function libSaveIndex() { await DB.put('index', LIB.list); }
 
-let persistH = null;
+// 操作のたびに、その時点の操作ログを（少し待ってから）保存する。切り替えの前には flushPersist で必ず書き終える
+let persistH = null, persistJob = null;
 function persistOps() {
   if (!LIB.id) return; clearTimeout(persistH);
-  persistH = setTimeout(async () => {
+  const id = LIB.id, ops = JSON.parse(JSON.stringify(S.ops)), doc = curDoc();
+  persistJob = async () => {
+    persistJob = null;
     try {
-      await DB.put('ops:' + LIB.id, JSON.parse(JSON.stringify(S.ops)));
-      const e = libCur(); if (e) { e.opsN = S.ops.length; e.updatedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
+      const e = LIB.list.find(x => x.id === id); if (e) { e.opsN = ops.length; e.updatedAt = Date.now(); e.doc = doc || e.doc; }
+      await DB.putMany([['ops:' + id, ops], ['index', LIB.list]]);
       S.unsaved = false;
     } catch (err) { console.error(err); if (!S.unsaved) toast('この端末への保存に失敗しました。Excelに保存しておいてください'); S.unsaved = true; }
-  }, 250);
+  };
+  persistH = setTimeout(() => persistJob && persistJob(), 250);
 }
+async function flushPersist() { clearTimeout(persistH); if (persistJob) await persistJob(); }
 // 新しく開いたExcelを保存（同じ文書番号のものがあれば置き換えるか聞く）
 async function libAdopt(buf) {
   const doc = curDoc(); const base = docBase(doc);
@@ -2524,21 +2555,20 @@ async function libAdopt(buf) {
     if (!r.v) return false;
     if (r.v === 'rep') { id = same.id; name = same.name; }
   }
-  await DB.put('file:' + id, { orig: buf, fileName: S.fileName });
-  await DB.put('ops:' + id, []);
   const e = { id, name, fileName: S.fileName, doc, opsN: 0, updatedAt: Date.now(), openedAt: Date.now() };
-  const i = LIB.list.findIndex(x => x.id === id); if (i >= 0) LIB.list[i] = { ...LIB.list[i], ...e }; else LIB.list.unshift(e);
-  await libSaveIndex(); LIB.id = id; await DB.put('active', id);
+  const list = LIB.list.slice(); const i = list.findIndex(x => x.id === id); if (i >= 0) list[i] = { ...list[i], ...e }; else list.unshift(e);
+  await DB.putMany([['file:' + id, { orig: buf, fileName: S.fileName }], ['ops:' + id, []], ['index', list], ['active', id]]);
+  LIB.list = list; LIB.id = id;
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (x) { }
   return true;
 }
 async function libOpen(id) {
-  busy(true); await tick();
+  await flushPersist(); busy(true); await tick();
   try {
     const f = await DB.get('file:' + id); if (!f || !f.orig) throw new Error('保存データが見つかりません');
     const ops = (await DB.get('ops:' + id)) || [];
     S.orig = f.orig; S.fileName = f.fileName || ''; S.ops = ops; S.ai = null; S.pageKey = null; S.backTo = null;
-    await rebuild(); LIB.id = id; await DB.put('active', id);
+    const prev = LIB.id; LIB.id = id; try { await rebuild(); } catch (e) { LIB.id = prev; throw e; } await DB.put('active', id);
     const e = libCur(); if (e) { e.openedAt = Date.now(); e.doc = curDoc() || e.doc; await libSaveIndex(); }
     S.view = 'home'; busy(false); render(); scrollTo(0, 0); return true;
   } catch (err) { console.error(err); busy(false); toast('開けませんでした：' + err.message); return false; }
@@ -2546,11 +2576,11 @@ async function libOpen(id) {
 // Excelに保存したら、その版をこの端末の最新にする
 async function libCommit(bytes) {
   if (!LIB.id) return;
-  const buf = toBuf(bytes);
-  await DB.put('file:' + LIB.id, { orig: buf, fileName: S.fileName });
-  await DB.put('ops:' + LIB.id, []);
-  S.orig = buf; S.ops = []; await rebuild();
-  const e = libCur(); if (e) { e.opsN = 0; e.doc = curDoc() || e.doc; e.updatedAt = e.savedAt = Date.now(); await libSaveIndex(); }
+  await flushPersist(); const buf = toBuf(bytes);
+  const bk = await XLS.Book.open(buf.slice(0), JSZip); const doc = (() => { const d = new XLS.CheckBook(bk).docCell(); return d ? String(d.value || '').trim() : ''; })();
+  const list = LIB.list.map(x => x.id === LIB.id ? { ...x, opsN: 0, doc: doc || x.doc, updatedAt: Date.now(), savedAt: Date.now() } : x);
+  await DB.putMany([['file:' + LIB.id, { orig: buf, fileName: S.fileName }], ['ops:' + LIB.id, []], ['index', list]]);
+  LIB.list = list; S.orig = buf; S.ops = []; await rebuild();
 }
 function libRowsHtml(sel) {
   return LIB.list.map(x => `<div class="lib${x.id === sel ? ' cur' : ''}"><button class="row libo" data-id="${esc(x.id)}"><span class="t"><b>${esc(x.name)}</b>${x.id === sel ? ' <span class="badge lo">表示中</span>' : ''}<small>${esc(x.doc || x.fileName || '')}　${x.opsN ? `<span style="color:var(--red);font-weight:700">未保存の変更 ${x.opsN}件</span>` : '変更なし'}${x.savedAt ? `　Excel保存 ${esc(fmtTime(x.savedAt))}` : ''}</small></span></button><button class="ghost ic libm" data-id="${esc(x.id)}" aria-label="名前の変更・削除"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join('');
@@ -2561,8 +2591,9 @@ async function libMenu(id) {
   if (r.v === 'ok' && r.data.name.trim()) { e.name = r.data.name.trim(); await libSaveIndex(); toast('名前を変えました'); }
   if (r.v === 'del') {
     if (!(await ask('削除', `「${e.name}」をこの端末から削除します。${e.opsN ? `Excelに保存していない変更 ${e.opsN} 件も消えます。` : ''}元のExcelファイルは消えません。`, '削除する', 'danger'))) return;
-    await DB.del('file:' + id); await DB.del('ops:' + id); LIB.list = LIB.list.filter(x => x.id !== id); await libSaveIndex();
-    if (LIB.id === id) { LIB.id = null; await DB.del('active'); S.orig = null; S.ops = []; S.view = 'start'; }
+    const list = LIB.list.filter(x => x.id !== id);
+    await DB.putMany([['file:' + id, undefined], ['ops:' + id, undefined], ['index', list], ...(LIB.id === id ? [['active', undefined]] : [])]);
+    LIB.list = list; if (LIB.id === id) { LIB.id = null; S.orig = null; S.ops = []; S.view = 'start'; }
     toast('削除しました');
   }
 }
@@ -2580,7 +2611,7 @@ async function libDialog() {
   if (!pick) return;
   if (pick.open) { if (pick.open !== LIB.id) await libOpen(pick.open); else { S.view = 'home'; render(); } return; }
   if (pick.menu) { await libMenu(pick.menu); render(); return libDialog(); }
-  if (pick.neu) { S.view = 'start'; render(); $('#file').click(); }
+  if (pick.neu) { await flushPersist(); S.view = 'start'; render(); $('#file').click(); }
 }
 async function libBoot() {
   try {
@@ -2915,7 +2946,7 @@ function cmpDetail(p) {
   c.rows.forEach((x, k) => {
     if (cf === 'diff' && x.st === 'same') return; if (!['all', 'diff', x.st].includes(cf)) return;
     const [cl, tx] = ST[x.st];
-    h += `<div class="cmp ${cl}"><div class="h"><span class="badge ${cl}">${tx}</span><span>No.${esc(x.t.no || '-')}${x.r ? ` ↔ ${lab} No.${esc(x.r.no || '-')}` : ''}</span></div><div class="cg"><div><small>こちら</small>${esc(x.t.item)}${x.t.std ? `<div class="cs">基準：${x.r ? diffHtml(x.r.std, x.t.std) : esc(x.t.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>${x.r ? `<div><small>${lab}</small>${x.st === 'item' || x.st === 'std' ? diffHtml(x.t.item, x.r.item) : esc(x.r.item)}${x.r.std ? `<div class="cs">基準：${esc(x.r.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>` : ''}</div>
+    h += `<div class="cmp ${cl}"><div class="h"><span class="badge ${cl}">${tx}</span><span>No.${esc(x.t.no || '-')}${x.r ? ` ↔ ${lab} No.${esc(x.r.no || '-')}` : ''}</span>${x.r && x.sim < 0.75 ? '<span class="badge md">似ている項目・同じ確認か見てください</span>' : ''}</div><div class="cg"><div><small>こちら</small>${esc(x.t.item)}${x.t.std ? `<div class="cs">基準：${x.r ? diffHtml(x.r.std, x.t.std) : esc(x.t.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>${x.r ? `<div><small>${lab}</small>${x.st === 'item' || x.st === 'std' ? diffHtml(x.t.item, x.r.item) : esc(x.r.item)}${x.r.std ? `<div class="cs">基準：${esc(x.r.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>` : ''}</div>
     ${x.r && (x.st === 'std' || x.st === 'item') ? `<div class="acts">${x.st === 'std' && x.r.std.trim() ? `<button class="sm" data-ad="${k}" data-f="std">基準値を${lab}に合わせる</button>` : ''}${key2(x.t.item) !== x.r.k ? `<button class="sm" data-ad="${k}" data-f="item">文言を${lab}に合わせる</button>` : ''}</div>` : ''}</div>`;
   });
   if (cf === 'all' || cf === 'diff' || cf === 'only') c.only.forEach((r, j) => { h += `<div class="cmp lo"><div class="h"><span class="badge lo">${lab}だけ</span><span>${lab} No.${esc(r.no || '-')}</span></div><div>${esc(r.item)}${r.std ? `<div class="cs">基準：${esc(r.std)}</div>` : ''}</div><div class="acts"><button class="sm" data-ao="${j}">このページの最後に追加</button></div></div>`; });
@@ -2929,6 +2960,7 @@ function bindCmpDetail() {
   for (const b of document.querySelectorAll('[data-cf]')) b.onclick = () => { T.cf = b.dataset.cf; renderTidy(); };
   for (const b of document.querySelectorAll('[data-ad]')) b.onclick = async () => {
     const x = c.rows[+b.dataset.ad]; const f = b.dataset.f; const d = f === 'std' ? { std: x.r.std } : { item: x.r.item };
+    if (x.sim < 0.75 && !(await ask('合わせてよいですか', `「${short(x.t.item, 40)}」と「${short(x.r.item, 40)}」は似ていますが、同じ確認とは限りません。${f === 'std' ? '基準値' : '文言'}を${S.ref.label}に合わせますか？`, '合わせる'))) return;
     await runBatch([{ key: x.t.key, i: x.t.i, d, kind: '変更', title: x.t.page, label: x.t.label }], []); S.view = 'tidy'; renderTidy(); toast((f === 'std' ? '基準値' : '文言') + 'を合わせました');
   };
   for (const b of document.querySelectorAll('[data-ao]')) b.onclick = async () => {
@@ -2937,7 +2969,7 @@ function bindCmpDetail() {
   };
 }
 async function cmpCsv() {
-  const R0 = S.ref; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const R0 = S.ref; const q = v => { let x = String(v == null ? '' : v); if (/^[=+@\t\r]|^-(?!\d)/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
   const ST = { same: '同じ', std: '基準値が違う', item: '文言が違う', mine: 'こちらだけ' };
   const L = [['こちらのページ', 'No', 'チェック項目', '基準値／測定具', '比べた結果', R0.label + 'のページ', R0.label + ' No', R0.label + ' チェック項目', R0.label + ' 基準値／測定具'].map(q).join(',')];
   for (const p of aiPages('all')) {
@@ -2964,7 +2996,10 @@ function origPageOf(p) {
   const t = S.cb.title(p).trim(); const ok = x => x && !x.example;
   const sh = O.bk.sheets.find(s => s.name === p.sheet.name);
   if (sh && sh.pages) { const i = p.sheet.pages.indexOf(p); const x = sh.pages[i]; if (ok(x) && O.cb.title(x).trim() === t) return x; const y = sh.pages.find(z => ok(z) && O.cb.title(z).trim() === t); if (y) return y; if (ok(x) && sh.pages.length === p.sheet.pages.length) return x; }
-  return O.cb.pages.find(x => ok(x) && !x.sheet.hidden && O.cb.title(x).trim() === t) || null;
+  // 同じ名前のページが複数あるときは、何番目かで合わせる（違うページの差分を出さないように）
+  const cands = O.cb.pages.filter(x => ok(x) && !x.sheet.hidden && O.cb.title(x).trim() === t); if (cands.length <= 1) return cands[0] || null;
+  const mine = S.cb.pages.filter(x => ok(x) && !x.sheet.hidden && S.cb.title(x).trim() === t); const k = mine.indexOf(p);
+  return k >= 0 && k < cands.length && mine.length === cands.length ? cands[k] : null;
 }
 function itemsOf(cb, p) {
   if (!p || !p.cols) return [];
@@ -3312,11 +3347,13 @@ async function figInsert() {
   const data = ext === 'png' ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.85);
   const meta = { id: src.id, kind: src.kind, title: src.title || '', pct: src.pct, align: src.align }; if (src.kind === 'table') meta.table = src.table;
   const fig = { w: cv.width, h: cv.height, pct: src.pct, align: src.align, ext, data, name: 'CS_FIG_' + src.id, descr: 'CSFIG:' + JSON.stringify(meta) };
-  try { await DB.put('fig:' + src.id, JSON.parse(JSON.stringify({ ...src, flattened: false }))); } catch (e) { console.error(e); }
+  let srcSaved = true; try { await DB.put('fig:' + src.id, JSON.parse(JSON.stringify({ ...src, flattened: false }))); } catch (e) { console.error(e); srcSaved = false; }
   S.view = 'page'; S.mode = 'items';
   if (F.name) await run({ t: 'repFig', key: key(p), name: F.name, fig }, { kind: '図変更' });
   else await run({ t: 'addFig', key: key(p), fig }, { kind: '図追加' });
-  S.fig = null; render(); toast(F.name ? '図・表を入れ直しました' : '図・表を入れました');
+  S.fig = null; render();
+  if (!srcSaved && src.kind !== 'table') await modal({ title: '元データを保存できませんでした', body: '<p>図はページに入りましたが、あとで矢印などを動かして直すための元データを、この端末に保存できませんでした（空き容量が足りない可能性があります）。直すときは、貼った絵の上から書き足す形になります。</p>', buttons: ['|', { label: 'わかった', cls: 'pri' }] });
+  else toast(F.name ? '図・表を入れ直しました' : '図・表を入れました');
 }
 function b64bytes(dataUrl) { const b = atob(dataUrl.split(',')[1]); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 function applyFig(op, p) {
@@ -3382,7 +3419,7 @@ function exText() {
   const X = S.ex; const d = exData(); const ask = (X.ask === '_free' ? X.askFree : X.ask).trim();
   let body = '';
   if (X.fmt === 'json') body = JSON.stringify({ チェックシート: d.name, 文書番号: d.doc, ページ: d.pages.map(p => ({ ページ: p.label, 工程名: p.title, 区分: p.group, 項目: p.items.map(i => ({ No: i.no, ...(i.proc != null ? { 工程: i.proc } : {}), チェック項目: i.item, ...(i.std != null ? { '基準値／測定具': i.std } : {}), ...(i.work != null ? { 作業: i.work } : {}), ...(i.memo != null ? { メモ: i.memo } : {}) })), ...(p.tables.length ? { 表: p.tables.map(t => ({ 名前: t.title, 見出し: t.headers, 行: t.rows })) } : {}), ...(p.figures.length ? { 図: p.figures.map(f => ({ 名前: f.title, 種類: f.kind, ファイル: f.file })) } : {}) })) }, null, 1);
-  else if (X.fmt === 'csv') { const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; const head = ['ページ', '工程名', 'No']; if (X.proc) head.push('工程'); head.push('チェック項目'); if (X.std) head.push('基準値／測定具'); if (X.work) head.push('作業'); if (X.memo) head.push('メモ'); const L = [head.map(q).join(',')]; for (const p of d.pages) for (const i of p.items) { const r = [p.label, p.title, i.no]; if (X.proc) r.push(i.proc || ''); r.push(i.item); if (X.std) r.push(i.std || ''); if (X.work) r.push(i.work || ''); if (X.memo) r.push(i.memo || ''); L.push(r.map(q).join(',')); } body = L.join('\r\n'); }
+  else if (X.fmt === 'csv') { const q = v => { let x = String(v == null ? '' : v); if (/^[=+@\t\r]|^-(?!\d)/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; }; const head = ['ページ', '工程名', 'No']; if (X.proc) head.push('工程'); head.push('チェック項目'); if (X.std) head.push('基準値／測定具'); if (X.work) head.push('作業'); if (X.memo) head.push('メモ'); const L = [head.map(q).join(',')]; for (const p of d.pages) for (const i of p.items) { const r = [p.label, p.title, i.no]; if (X.proc) r.push(i.proc || ''); r.push(i.item); if (X.std) r.push(i.std || ''); if (X.work) r.push(i.work || ''); if (X.memo) r.push(i.memo || ''); L.push(r.map(q).join(',')); } body = L.join('\r\n'); }
   else {
     const L = [`# ${d.name}${d.doc ? `（文書番号 ${d.doc}）` : ''}`, ''];
     for (const p of d.pages) {

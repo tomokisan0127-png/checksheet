@@ -155,7 +155,7 @@ class Book {
       this._normSheet(sh);
     }
     // drawings / comments を先読み
-    for (const sh of this.sheets) if (!sh.chart) for (const r of this._sheetRels(sh)) { const t = r.getAttribute('Type'); if (/(drawing|vmlDrawing|comments)$/.test(t) && r.getAttribute('TargetMode') !== 'External') { const dp = relPath(sh.path, r.getAttribute('Target')); await get(dp); if (/\/drawing$/.test(t)) await get(relsOf(dp)); } }
+    for (const sh of this.sheets) if (!sh.chart) for (const r of this._sheetRels(sh)) { const t = r.getAttribute('Type'); if (/(drawing|vmlDrawing|comments|\/table)$/.test(t) && r.getAttribute('TargetMode') !== 'External') { const dp = relPath(sh.path, r.getAttribute('Target')); await get(dp); if (/\/drawing$/.test(t)) await get(relsOf(dp)); } }
     for (const r of kids(this.wbRels.documentElement)) if (/calcChain$/.test(r.getAttribute('Type'))) this._calcChain = r;
   }
   _sheetRels(sh) { return sh.rels ? kids(sh.rels.documentElement, 'Relationship') : []; }
@@ -219,7 +219,7 @@ class Book {
   set(sh, r, c, value, opt = {}) {
     this.touch(sh.path);
     const cell = this.ensureCell(sh, r, c);
-    const prevNum = !cell.getAttribute('t') && kid(cell, 'v');
+    const prevNum = (!cell.getAttribute('t') || cell.getAttribute('t') === 'n') && kid(cell, 'v');
     const prevSi = cell.getAttribute('t') === 's' && kid(cell, 'v') ? this.sstSi[+txt(kid(cell, 'v'))] || null : null;
     while (cell.firstChild) cell.removeChild(cell.firstChild);
     cell.removeAttribute('t');
@@ -309,6 +309,8 @@ class Book {
       const cnt = kids(mc, 'mergeCell').length; if (!cnt) root.removeChild(mc); else mc.setAttribute('count', cnt);
     }
     for (const name of ['conditionalFormatting', 'dataValidation', 'selection', 'protectedRange']) for (const e of all(root, name)) if (e.getAttribute('sqref')) { const s = adjSqref(e.getAttribute('sqref'), at, n); if (s) e.setAttribute('sqref', s); else if (name !== 'selection') e.parentNode.removeChild(e); else e.setAttribute('sqref', 'A1'); }
+    for (const e of all(root, 'autoFilter')) { const g = e.getAttribute('ref') && adjRange(pRange(e.getAttribute('ref')), at, n); if (g) e.setAttribute('ref', aRange(g)); else e.parentNode.removeChild(e); }
+    for (const r of this._sheetRels(sh)) if (/\/table$/.test(r.getAttribute('Type'))) { const tp = relPath(sh.path, r.getAttribute('Target')); const td = this.parts[tp]; if (!td) continue; const tr0 = td.documentElement; const g = tr0.getAttribute('ref') && adjRange(pRange(tr0.getAttribute('ref')), at, n); if (g) { tr0.setAttribute('ref', aRange(g)); for (const af of all(tr0, 'autoFilter')) af.setAttribute('ref', aRange(g)); this.touch(tp); } }
     for (const e of all(root, 'selection')) if (e.getAttribute('activeCell')) { const s = adjSqref(e.getAttribute('activeCell'), at, n); e.setAttribute('activeCell', s || 'A1'); }
     for (const e of all(root, 'hyperlink')) { const s = adjSqref(e.getAttribute('ref') || '', at, n); if (s) e.setAttribute('ref', s); else e.parentNode.removeChild(e); }
     for (const e of all(root, 'pane')) if (e.getAttribute('topLeftCell')) { const s = adjSqref(e.getAttribute('topLeftCell'), at, n); e.setAttribute('topLeftCell', s || 'A1'); }
@@ -349,7 +351,7 @@ class Book {
       const fr = kid(from, 'row'), tr = to ? kid(to, 'row') : null;
       const r1 = +txt(fr), r2 = tr ? +txt(tr) : r1;
       if (n > 0) { if (r1 >= a0) fr.textContent = r1 + n; if (tr && r2 >= a0) tr.textContent = r2 + n; continue; }
-      if (r1 >= a0 && r1 <= e0) { anc.parentNode.removeChild(anc); continue; }
+      if (r1 >= a0 && r1 <= e0) { if (tr && r2 > e0) { fr.textContent = a0; const ro = kid(from, 'rowOff'); if (ro) ro.textContent = '0'; tr.textContent = r2 - k; continue; } anc.parentNode.removeChild(anc); continue; }
       if (r1 > e0) fr.textContent = r1 - k;
       if (tr) { if (r2 > e0) tr.textContent = r2 - k; else if (r2 >= a0) tr.textContent = a0; }
     }
@@ -889,7 +891,7 @@ class CheckBook {
     if (p.start > 1) b.shiftRows(ns, 1, -(p.start - 1));
     for (const br of b.rowBreaks(ns)) { /* 1 ページなので改ページ不要 */ }
     const rb = kid(ns.doc.documentElement, 'rowBreaks'); if (rb) rb.parentNode.removeChild(rb);
-    const pa = b.printArea(ns); if (pa) b.setPrintAreaEnd(ns, p.end - p.start + 1);
+    const pa0 = b.printArea(sh); if (pa0) b.setPrintArea(ns, { r1: 1, c1: pa0.c1, r2: Math.max(1, p.end - p.start + 1), c2: pa0.c2 });
     this.analyze();
     const np = ns.pages[0];
     // ページ番号と目次

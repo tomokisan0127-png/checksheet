@@ -149,7 +149,7 @@ function cmpDetail(p) {
   c.rows.forEach((x, k) => {
     if (cf === 'diff' && x.st === 'same') return; if (!['all', 'diff', x.st].includes(cf)) return;
     const [cl, tx] = ST[x.st];
-    h += `<div class="cmp ${cl}"><div class="h"><span class="badge ${cl}">${tx}</span><span>No.${esc(x.t.no || '-')}${x.r ? ` ↔ ${lab} No.${esc(x.r.no || '-')}` : ''}</span></div><div class="cg"><div><small>こちら</small>${esc(x.t.item)}${x.t.std ? `<div class="cs">基準：${x.r ? diffHtml(x.r.std, x.t.std) : esc(x.t.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>${x.r ? `<div><small>${lab}</small>${x.st === 'item' || x.st === 'std' ? diffHtml(x.t.item, x.r.item) : esc(x.r.item)}${x.r.std ? `<div class="cs">基準：${esc(x.r.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>` : ''}</div>
+    h += `<div class="cmp ${cl}"><div class="h"><span class="badge ${cl}">${tx}</span><span>No.${esc(x.t.no || '-')}${x.r ? ` ↔ ${lab} No.${esc(x.r.no || '-')}` : ''}</span>${x.r && x.sim < 0.75 ? '<span class="badge md">似ている項目・同じ確認か見てください</span>' : ''}</div><div class="cg"><div><small>こちら</small>${esc(x.t.item)}${x.t.std ? `<div class="cs">基準：${x.r ? diffHtml(x.r.std, x.t.std) : esc(x.t.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>${x.r ? `<div><small>${lab}</small>${x.st === 'item' || x.st === 'std' ? diffHtml(x.t.item, x.r.item) : esc(x.r.item)}${x.r.std ? `<div class="cs">基準：${esc(x.r.std)}</div>` : '<div class="cs meta">基準：（空欄）</div>'}</div>` : ''}</div>
     ${x.r && (x.st === 'std' || x.st === 'item') ? `<div class="acts">${x.st === 'std' && x.r.std.trim() ? `<button class="sm" data-ad="${k}" data-f="std">基準値を${lab}に合わせる</button>` : ''}${key2(x.t.item) !== x.r.k ? `<button class="sm" data-ad="${k}" data-f="item">文言を${lab}に合わせる</button>` : ''}</div>` : ''}</div>`;
   });
   if (cf === 'all' || cf === 'diff' || cf === 'only') c.only.forEach((r, j) => { h += `<div class="cmp lo"><div class="h"><span class="badge lo">${lab}だけ</span><span>${lab} No.${esc(r.no || '-')}</span></div><div>${esc(r.item)}${r.std ? `<div class="cs">基準：${esc(r.std)}</div>` : ''}</div><div class="acts"><button class="sm" data-ao="${j}">このページの最後に追加</button></div></div>`; });
@@ -163,6 +163,7 @@ function bindCmpDetail() {
   for (const b of document.querySelectorAll('[data-cf]')) b.onclick = () => { T.cf = b.dataset.cf; renderTidy(); };
   for (const b of document.querySelectorAll('[data-ad]')) b.onclick = async () => {
     const x = c.rows[+b.dataset.ad]; const f = b.dataset.f; const d = f === 'std' ? { std: x.r.std } : { item: x.r.item };
+    if (x.sim < 0.75 && !(await ask('合わせてよいですか', `「${short(x.t.item, 40)}」と「${short(x.r.item, 40)}」は似ていますが、同じ確認とは限りません。${f === 'std' ? '基準値' : '文言'}を${S.ref.label}に合わせますか？`, '合わせる'))) return;
     await runBatch([{ key: x.t.key, i: x.t.i, d, kind: '変更', title: x.t.page, label: x.t.label }], []); S.view = 'tidy'; renderTidy(); toast((f === 'std' ? '基準値' : '文言') + 'を合わせました');
   };
   for (const b of document.querySelectorAll('[data-ao]')) b.onclick = async () => {
@@ -171,7 +172,7 @@ function bindCmpDetail() {
   };
 }
 async function cmpCsv() {
-  const R0 = S.ref; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const R0 = S.ref; const q = v => { let x = String(v == null ? '' : v); if (/^[=+@\t\r]|^-(?!\d)/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
   const ST = { same: '同じ', std: '基準値が違う', item: '文言が違う', mine: 'こちらだけ' };
   const L = [['こちらのページ', 'No', 'チェック項目', '基準値／測定具', '比べた結果', R0.label + 'のページ', R0.label + ' No', R0.label + ' チェック項目', R0.label + ' 基準値／測定具'].map(q).join(',')];
   for (const p of aiPages('all')) {

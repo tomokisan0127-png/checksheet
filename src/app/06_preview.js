@@ -63,7 +63,7 @@ function previewHtml(p, B = S.bk, mark = null) {
   const cw = {}; for (const c of xch(x1(root, 'cols'), 'col')) { const w = c.getAttribute('hidden') === '1' ? 0 : +(c.getAttribute('width') || dW); for (let i = +c.getAttribute('min'); i <= Math.min(+c.getAttribute('max'), 200); i++) cw[i] = w; }
   let c1 = pa ? pa.c1 : 1, c2 = pa ? pa.c2 : 1;
   if (!pa) for (let r = p.start; r <= p.end; r++) { const row = b.rows(sh).get(r); if (!row) continue; for (const ce of xch(row, 'c')) { const rc = XLS.util.pRef(ce.getAttribute('r')); if (b.val(sh, r, rc.c) !== '') c2 = Math.max(c2, rc.c); } }
-  c2 = Math.min(c2, 60);
+  const cut = c2 > 60; c2 = Math.min(c2, 60);
   let r1 = Math.max(p.start, pa ? pa.r1 : p.start), r2 = Math.min(p.end, pa ? pa.r2 : p.end);
   const px = w => Math.round(w * 7 + (w > 0 ? 5 : 0));
   const cols = []; for (let c = c1; c <= c2; c++) cols.push({ c, w: px(cw[c] != null ? cw[c] : dW) });
@@ -100,7 +100,7 @@ function previewHtml(p, B = S.bk, mark = null) {
     if (!(w > 0 && hh > 0)) continue;
     imgs += `<img class="pvimg" alt="" data-media="${esc(pc.media)}" data-bk="${bkTag}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${hh.toFixed(1)}px">`;
   }
-  return { html: `<div class="pvbox" style="position:relative;width:${W}px">` + h + '</tbody></table>' + imgs + '</div>', W };
+  return { html: `<div class="pvbox" style="position:relative;width:${W}px">` + h + '</tbody></table>' + imgs + '</div>' + (cut ? '<p class="meta" style="padding:4px 8px">※列が多いため、60列目までを表示しています。</p>' : ''), W };
 }
 function renderPreview(p) {
   const fit = S.pvFit !== false, mark = S.pvMark !== false, md = S.pvMode || 'after';

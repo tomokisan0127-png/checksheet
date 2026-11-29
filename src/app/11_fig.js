@@ -246,11 +246,13 @@ async function figInsert() {
   const data = ext === 'png' ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.85);
   const meta = { id: src.id, kind: src.kind, title: src.title || '', pct: src.pct, align: src.align }; if (src.kind === 'table') meta.table = src.table;
   const fig = { w: cv.width, h: cv.height, pct: src.pct, align: src.align, ext, data, name: 'CS_FIG_' + src.id, descr: 'CSFIG:' + JSON.stringify(meta) };
-  try { await DB.put('fig:' + src.id, JSON.parse(JSON.stringify({ ...src, flattened: false }))); } catch (e) { console.error(e); }
+  let srcSaved = true; try { await DB.put('fig:' + src.id, JSON.parse(JSON.stringify({ ...src, flattened: false }))); } catch (e) { console.error(e); srcSaved = false; }
   S.view = 'page'; S.mode = 'items';
   if (F.name) await run({ t: 'repFig', key: key(p), name: F.name, fig }, { kind: '図変更' });
   else await run({ t: 'addFig', key: key(p), fig }, { kind: '図追加' });
-  S.fig = null; render(); toast(F.name ? '図・表を入れ直しました' : '図・表を入れました');
+  S.fig = null; render();
+  if (!srcSaved && src.kind !== 'table') await modal({ title: '元データを保存できませんでした', body: '<p>図はページに入りましたが、あとで矢印などを動かして直すための元データを、この端末に保存できませんでした（空き容量が足りない可能性があります）。直すときは、貼った絵の上から書き足す形になります。</p>', buttons: ['|', { label: 'わかった', cls: 'pri' }] });
+  else toast(F.name ? '図・表を入れ直しました' : '図・表を入れました');
 }
 function b64bytes(dataUrl) { const b = atob(dataUrl.split(',')[1]); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 function applyFig(op, p) {

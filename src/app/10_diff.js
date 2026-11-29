@@ -13,7 +13,10 @@ function origPageOf(p) {
   const t = S.cb.title(p).trim(); const ok = x => x && !x.example;
   const sh = O.bk.sheets.find(s => s.name === p.sheet.name);
   if (sh && sh.pages) { const i = p.sheet.pages.indexOf(p); const x = sh.pages[i]; if (ok(x) && O.cb.title(x).trim() === t) return x; const y = sh.pages.find(z => ok(z) && O.cb.title(z).trim() === t); if (y) return y; if (ok(x) && sh.pages.length === p.sheet.pages.length) return x; }
-  return O.cb.pages.find(x => ok(x) && !x.sheet.hidden && O.cb.title(x).trim() === t) || null;
+  // 同じ名前のページが複数あるときは、何番目かで合わせる（違うページの差分を出さないように）
+  const cands = O.cb.pages.filter(x => ok(x) && !x.sheet.hidden && O.cb.title(x).trim() === t); if (cands.length <= 1) return cands[0] || null;
+  const mine = S.cb.pages.filter(x => ok(x) && !x.sheet.hidden && S.cb.title(x).trim() === t); const k = mine.indexOf(p);
+  return k >= 0 && k < cands.length && mine.length === cands.length ? cands[k] : null;
 }
 function itemsOf(cb, p) {
   if (!p || !p.cols) return [];

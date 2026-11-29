@@ -86,7 +86,9 @@ Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
 - 「元に戻す」は最後の op を消して、`S.orig` から **全部の op をやり直す**（`rebuild()` → `apply(op, true)` を順に）。
 - 保存も同じく、作り直した Book を書き出す。
 - だから **apply は同じ入力なら必ず同じ結果になるように** 書く（乱数・時刻・画面の状態に頼らない）。新しい ID などは op を作るときに入れておく。
-- op の `after` と `info` という名前のフィールドは、apply／run が使うので **新しい op のデータに使わない**（過去に不具合あり）。
+- op の `after`・`info`・`day` という名前のフィールドは、apply／run が使うので **新しい op のデータに使わない**（過去に不具合あり）。
+- 日付：apply は最初の実行時に `op.day`（例 `2026.11.29`）を入れ、やり直しのときはその日付でメモ（「○○ 変更」など）を書く。`today` と `S.cb.today` は apply の中だけ op の日付に切り替わる。
+- `pageByKey` は見つからないとき **null**（1ページだけのシートを除く）。apply は対象ページが無いと例外を出し、`rebuild()` は再現できなかった op から後ろを取り消して知らせる。`run()` が失敗したときは `rebuild()` で元の状態に戻す。
 
 ### 4-2. op の種類
 
@@ -147,6 +149,9 @@ Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
 | `file:<id>` | `{orig: ArrayBuffer, fileName}` 元の Excel |
 | `ops:<id>` | 操作ログ（JSON にできる形） |
 | `fig:<id>` | 図・表エディタの元データ |
+
+- 複数のキーを書くときは `DB.putMany([[key, value], …])`（1回の書き込みにまとめる。value が undefined なら削除）。
+- `persistOps()` は呼んだ時点の id と ops を控えて少し後に書く。ほかのチェックシートを開く・取り込む前には `flushPersist()` で書き終える。
 
 ## 6. 画面（S.view）
 
