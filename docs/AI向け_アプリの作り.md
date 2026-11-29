@@ -1,0 +1,194 @@
+# チェックシート編集 ― アプリの作り（AI・開発者向け説明書）
+
+このファイルは、ほかのAIや開発者にこのアプリの改造を頼むときに、最初に読んでもらうための説明書です。
+
+- 公開URL：https://tomokisan0127-png.github.io/checksheet/
+- ソース：https://github.com/tomokisan0127-png/checksheet
+
+---
+
+## 1. 何をするアプリか
+
+工作機械の組立職場で使う「組立チェックシート」（Excel .xlsx、1ブックに数十ページ）を、スマホ・タブレットで編集するアプリです。
+
+- チェック項目の追加・変更・削除・並べ替え、ページの追加・削除・並べ替え
+- 文書番号（例 `L81-Q201-08`）の末尾の番号を上げ、改訂履歴シートに追記して保存
+- 文章・内容チェック（ツールの自動チェック／AIへの依頼文コピー＆貼り付け）、他機種との比較
+- 印刷イメージのプレビュー（変更前・変更後の比較）
+- 簡易表（セル）、図・表（画像）の挿入
+- 開いたファイルと変更履歴を端末に保存し、複数のチェックシートを切り替え
+
+**会社の様式（列幅・罫線・ヘッダー・印刷設定）を崩さないこと** が最優先です。
+
+## 2. 前提と制約（変えないでほしいこと）
+
+| 項目 | 内容 |
+|---|---|
+| 形 | **1つの HTML ファイル**（index.html）で動く。サーバーなし・ビルドツールなし |
+| ネット | ツール自体は外部と通信しない。Excelファイルは端末の中だけで処理する |
+| 公開 | GitHub Pages。PWA（manifest.webmanifest＋sw.js）でホーム画面に追加でき、オフラインでも動く |
+| ライブラリ | **JSZip だけ**（vendor/jszip.min.js）。ほかの外部ライブラリは使わない |
+| Excelの扱い | SheetJS などで作り直さず、**xlsx の中の XML を直接書き換える**（書式・画像・数式・印刷設定・名前定義をそのまま残すため） |
+| 端末保存 | IndexedDB（データベース名 `checksheet-app`、ストア `kv`） |
+| AI | API キーは持たない。依頼文をコピー（または共有）→ AI の返事（JSON）を貼り付けて読み込む方式 |
+| 画面 | 白基調・スマホ縦画面が基本。押せる所は高さ 48px 以上。文言はやさしい日本語 |
+| 文字 | 日本語 UI。フォントは BIZ UDPゴシック 系 |
+
+## 3. ファイル構成（リポジトリ）
+
+```
+index.html                 ← 公開されるアプリ本体（tools/build.py で作る。直接直してもよい）
+manifest.webmanifest, sw.js, icon-*.png, apple-touch-icon.png   ← PWA
+src/index.template.html    ← HTML の骨組み（<!--#style--> などの差し込み位置あり）
+src/style.css              ← 見た目
+src/engine.js              ← Excel を扱うエンジン（Book／CheckBook）
+src/app/00_core.js 〜 14_boot.js   ← 画面と操作（下の表）
+vendor/jszip.min.js        ← JSZip
+tools/split.py             ← index.html → src/ に切り分ける
+tools/build.py             ← src/ → index.html を作る（sw.js のキャッシュ名も更新）
+docs/AI向け_アプリの作り.md ← この説明書
+```
+
+**直すとき**：`src/` を直して `python3 tools/build.py` を実行します。index.html を直接直した場合は `python3 tools/split.py` で src/ をそろえます。
+
+### src/app の中身
+
+| ファイル | 中身 |
+|---|---|
+| 00_core.js | 状態 `S`、共通の小さい関数（`$`, `esc`, `toast`, `busy`, `tick`） |
+| 01_dialog.js | `modal()`, `ask()`, `fld()`（ダイアログ。`fld(label, name, value, multiline)` の input の id は `f_<name>`） |
+| 02_file.js | Excel の読み込み（`openFile`）、`rebuild()`（元ファイル＋操作ログから作り直す） |
+| 03_ops.js | **操作ログ**：`key(p)`, `pageByKey(k)`, `label(p)`, `run(op, info)`, `apply(op, replay)`, `undo()` |
+| 04_screens.js | 一覧画面・ページ画面・項目の編集・表で編集（グリッド）・ページの追加など |
+| 05_check.js | 文章・内容チェック（表記の統一／自動チェック／AIチェック／他機種比較／直し案） |
+| 06_preview.js | 印刷イメージのプレビュー（セルの書式・結合・画像を HTML で再現） |
+| 07_library.js | 端末保存（IndexedDB）とチェックシートの切り替え |
+| 08_move.js | 項目の移動・コピー・まとめて削除、ページの並べ替え、簡易表（セル） |
+| 09_tidy.js | そろえる（基準値の数値化・確認方法の言葉そろえ・機種比較と CSV） |
+| 10_diff.js | 変更前と変更後（項目の差分、変更点一覧、改訂履歴への書き込み） |
+| 11_fig.js | 図・表エディタ（キャンバスで描いて画像にし、ページに貼る） |
+| 12_export.js | AI に渡す（Markdown／JSON／CSV にして共有・コピー・保存） |
+| 13_save.js | Excel に保存（文書番号・改訂履歴・ダウンロード）と変更の種類の一覧 `revEntries()` |
+| 14_boot.js | 起動・ボタンの割り当て |
+
+## 4. 全体の仕組み
+
+```
+Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
+                         └▶ CheckBook（チェックシートとして解釈：ページ・項目・目次・文書番号）
+                               └▶ 画面（状態 S、操作ログ S.ops）
+```
+
+### 4-1. 操作ログ方式（いちばん大事）
+
+- 読み込んだ元の Excel のバイト列を `S.orig` に持つ。
+- 編集はすべて **操作（op）** として `S.ops` に積む。`run(op, info)` → `apply(op, false)` → 画面を描き直す。
+- 「元に戻す」は最後の op を消して、`S.orig` から **全部の op をやり直す**（`rebuild()` → `apply(op, true)` を順に）。
+- 保存も同じく、作り直した Book を書き出す。
+- だから **apply は同じ入力なら必ず同じ結果になるように** 書く（乱数・時刻・画面の状態に頼らない）。新しい ID などは op を作るときに入れておく。
+- op の `after` と `info` という名前のフィールドは、apply／run が使うので **新しい op のデータに使わない**（過去に不具合あり）。
+
+### 4-2. op の種類
+
+| t | 中身 | 主なフィールド |
+|---|---|---|
+| `edit` | 項目の書き換え | key, i, d:{item,std,proc,work} |
+| `add` | 項目の追加 | key, i（この項目の下に。−1で先頭）, d |
+| `del` | 項目の削除 | key, i |
+| `dels` | まとめて削除 | key, idx:[] |
+| `move` | 項目を1つ上下 | key, i, d（+1／−1） |
+| `xfer` | 選んだ項目を別ページへ移動・コピー | mode:'move'/'copy', src, dst, idx:[], at |
+| `ai` | 文言修正・直し案の一括反映 | edits:[{key,i,d,kind}] |
+| `title` | ページ名の変更 | key, v |
+| `addPage` / `delPage` / `addTable` | ページの追加・削除・簡易表ページの作成 | key, v, mode, pos など |
+| `cell` / `row` | 表で編集（セル・行） | sheet, r, c, v など |
+| `order` | ページの並べ替え | cover, order:[シート名…] |
+| `addInline` / `delInline` | ページの中の簡易表（セル） | key, title, headers, rows ／ name |
+| `addFig` / `repFig` / `delFig` | 図・表（画像）の挿入・入れ直し・削除 | key, fig:{w,h,pct,align,ext,data(dataURL),name,descr} ／ name |
+
+`key` は `シート名#開始行`（ページを指す）、`i` はページ内の項目の番号（0始まり）です。
+
+### 4-3. エンジン（src/engine.js）
+
+`XLS.Book`（xlsx パッケージ）
+- `Book.open(arrayBuffer, JSZip)`, `save()` → Uint8Array
+- セル：`val(sh,r,c)`, `info(sh,r,c)`, `set(sh,r,c,v,{keepNum,style,siIdx})`, `cellEl`
+- 行：`rows(sh)`, `shiftRows(sh, at, n)`（数式・名前定義・結合・図の位置・改ページも一緒にずらす）, `maxRow`
+- シート：`copySheet`, `deleteSheet`, `reorderSheets`, `printArea`/`setPrintArea`, `rowBreaks`, `colWidths`
+- 名前定義のブロック：`sheetTables(sh)`, `addTableName(sh, g, pre)`, `removeTableName`
+- 画像：`addPicture`, `sheetPictures(sh)`, `removePicture`, `mediaBytes(path)`
+- 文字は **共有文字列（sharedStrings）で書く**（インライン文字列は一部のスマホアプリで表示されないため）。書き換えたセルの赤字などの書式は、変わっていない部分を引き継ぐ。
+
+`XLS.CheckBook`（チェックシートとしての解釈）
+- `pages`：ページの配列。主なフィールド
+  - `sheet, start, end`（行の範囲）, `hdr`（見出し行）, `cols:{no,proc,item,std,work,date,person}`（列番号。項目の表がないページは null）
+  - `items:[{r1,r2}]`（項目の行）, `blank`（後ろの空き行）, `tables`（ページ内のブロック：簡易表・図）
+  - `pn`（ページ番号のセル）, `pnFormula`（目次からVLOOKUPで出す式か）, `toc`（目次シート名）, `cover`（表紙の「/21」のセル）, `example`（記入例ページ）, `title`
+- `title(p)`, `pageNo(p)`, `readItem(p,it)` → `{no, proc, procTop, item, std, work, memo}`, `writeItem(p,it,d,kind)`
+- `addItem`, `deleteItem`, `moveItem`, `renumber`（No を振り直す。先頭の番号は保つ）
+- `addInlineTable`, `deleteInlineTable`, `addFigure`, `deleteFigure`, `createTablePage`, `deletePage`, `reorderGroup`, `attachedSheets`
+- `docCell()`, `setDocNo(v)`, `revisionInfo()`, `addRevision(entries, author)`, `totals()`, `refreshCache()`
+
+### 4-4. チェックシート特有の決まり
+
+- **文書番号**：各ページのヘッダーが同じセルを参照している。保存のたびに末尾の番号を1つ上げる（ISO上大事）。
+- **ページ番号**：目次シートから VLOOKUP で引く形と、直接数字を書く形の両方がある。ページの追加・削除・並べ替えでは、目次・番号・表紙の総ページ数（「/21」）をそろえる。
+- **改訂履歴**：「改訂履歴」シートに、サブNo・日付・工程名・ページ・変更理由・変更内容・作成者を追記する。
+- **メモ欄**：表の右外に「2026.11.27 文言修正」のように、変えた日と種類を書く。
+- **ブロック**：ツールで入れた簡易表・図は、シートの名前定義 `_CS_TBL_n`／`_CS_FIG_n`（非表示）で範囲を覚える。項目はブロックより上だけを読む。
+- **図の元データ**：図の画像の代替テキスト（descr）に `CSFIG:{id,kind,title,…}` を入れる（表は表の中身も）。写真の図の元データは端末の IndexedDB（`fig:<id>`）だけにある。
+
+## 5. 端末保存（IndexedDB のキー）
+
+| キー | 中身 |
+|---|---|
+| `index` | 保存しているチェックシートの一覧 `[{id,name,fileName,doc,opsN,updatedAt,savedAt}]` |
+| `active` | 最後に開いていたものの id |
+| `file:<id>` | `{orig: ArrayBuffer, fileName}` 元の Excel |
+| `ops:<id>` | 操作ログ（JSON にできる形） |
+| `fig:<id>` | 図・表エディタの元データ |
+
+## 6. 画面（S.view）
+
+`start`（最初）, `home`（ページ一覧）, `page`（ページ。S.mode = items／grid／preview）, `ai`（文章・内容チェック）, `order`（ページの並べ替え）, `tidy`（そろえる）, `fig`（図・表エディタ）, `export`（AIに渡す）。
+`render()` が S.view を見て描き分ける。戻るボタンは `#back`、下の固定バーは `#cnt`（変更件数）と `#saveBtn`。
+
+## 7. AI 機能の作り（05_check.js）
+
+- `aiPrompt(targets, mode, refs)` が依頼文を作る。mode：`text`（文章の見直し）／`content`（内容チェック）／`both`／`drawing`（図面と照査）。
+- 対象は `{id, page, no, item, std}` の配列。AI には **JSON だけ** で返させる：
+  `{"items":[{id,item,std,note}], "findings":[{ids,level,type,msg,fix:{id,item,std,add,delete}}], "tags":{安全:[],重要工程:[],品質:[],記録:[]}}`
+- 守らせるルール：数字・品番・図面番号・ねじサイズ・単位は変えない／書かれていない作業や数値を足さない／分からない数値は「□□」。
+- 読み込み（`parseAi`）は、コードブロックや文字列の中の改行が混じっても読めるようにしている。
+- 数字・品番が変わった案は「要確認」として最初はチェックを外す。
+
+## 8. テストのしかた
+
+- 実物の Excel（L81・L72・L73 の組立チェックシート）で確認する。社外秘なのでリポジトリには入れない。
+- エンジンだけ：Node.js で `jszip` と `@xmldom/xmldom` を入れ、`XLS.setXml(DOMParser, XMLSerializer)` を呼んでから使う。
+- 画面：Playwright（Chromium、幅 400px）で「読み込み → 操作 → 保存」を通し、保存した xlsx をエンジンと openpyxl で開き直して確かめる。
+- 保存したファイルは、最後に必ず本物の Excel で開いて「修復」のメッセージが出ないか見る。
+
+## 9. 改造するときの注意（落とし穴）
+
+- XML の要素の順番には決まりがある（例：worksheet の `rowBreaks` や `drawing` の位置）。新しい要素は決まった位置に入れる。
+- 行を足す・消すときは必ず `shiftRows` を通す（数式・名前定義・図・改ページがずれないように）。
+- 数値のセルを文字にしない（`keepNum`）。日付の書式は `numFmtId` で判断し、49 番（文字列）を日付と間違えない。
+- iPhone の Safari は、裏に回すと IndexedDB の接続が切れることがある（`DB.tx` で1回つなぎ直している）。
+- 画面の文言は、スマホで読みやすい短い日本語にする。専門用語やプログラムの言葉は出さない。
+
+## 10. AI に改造を頼むときの渡し方
+
+1. この説明書（docs/AI向け_アプリの作り.md）を渡す。
+2. 直したい所に関係するファイルだけを渡す（例：保存まわりなら `src/app/13_save.js` と `src/engine.js`）。全部まとめると長すぎて読めない AI があります。
+3. 依頼文の例：
+
+```
+添付の説明書を読んでから、src/app/08_move.js を直してください。
+やりたいこと：（例）項目を選んで移動するとき、行き先のページを検索できるようにしたい。
+守ること：1ファイルHTMLで動くこと／外部ライブラリを増やさない／会社の様式（列幅・罫線）を変えない／
+操作は op として記録し、apply は同じ入力で同じ結果になること。
+直したファイルは全文で返してください。
+```
+
+4. 返ってきたファイルを src/ に入れて `python3 tools/build.py` を実行し、index.html を公開する。

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>チェックシート編集</title>
+<meta name="theme-color" content="#1a56b5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="チェックシート">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!--#style-->
+</head>
+<body>
+<header>
+  <button class="ghost" id="back" aria-label="戻る" hidden>‹ 戻る</button>
+  <h1 id="ttl">チェックシート編集</h1>
+  <button class="ghost sw" id="swBtn" hidden aria-label="チェックシートを切り替える"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4"/><path d="M3 8h13"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8"/></svg>切替</button>
+  <button class="ghost ic" id="undo" disabled aria-label="元に戻す" title="元に戻す"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+  <button class="ghost ic" id="menuBtn" hidden aria-label="ページ操作" title="ページ操作"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></button>
+</header>
+<main id="main"></main>
+<div class="bar hide" id="bar"><div class="cnt" id="cnt"></div><button class="pri" id="saveBtn">Excelに保存</button></div>
+<dialog id="dlg"><form method="dialog" id="dlgForm"><div class="dh" id="dlgH"></div><div class="db" id="dlgB"></div><div class="df" id="dlgF"></div></form></dialog>
+<div class="busy" id="busy">処理中…</div>
+<div class="toast" id="toast"></div>
+<!--#vendor-->
+<!--#engine-->
+<!--#app-->
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => { }));</script>
+</body>
+</html>

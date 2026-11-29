@@ -12,3 +12,9 @@
 ## 更新するとき
 
 `index.html` を新しいものに差し替えるだけです。使う人の端末では、次に電波のある所で開いたときに新しい版になります。
+
+## 作り（ほかのAI・開発者に改造を頼むとき）
+
+- 説明書：[docs/AI向け_アプリの作り.md](docs/AI向け_アプリの作り.md)
+- 読みやすく切り分けたソース：`src/`（エンジン `src/engine.js`、画面と操作 `src/app/*.js`、見た目 `src/style.css`）
+- `src/` を直したら `python3 tools/build.py` で `index.html` を作り直す。`index.html` を直接直したときは `python3 tools/split.py` で `src/` をそろえる
