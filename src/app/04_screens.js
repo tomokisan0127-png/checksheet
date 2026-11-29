@@ -211,4 +211,10 @@ function diffHtml(a, b) {
   while (i < n) push('d', a[i++]); while (j < m) push('i', b[j++]); push('x', '');
   return out;
 }
-const toks = s => (String(s || '').normalize('NFKC').match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*/g) || []).sort().join('|');
+// 数字とその単位（本・個・mm など）をまとめて取り出す。漢数字（四本など）も数字にそろえて比べる
+const KANJI_N = { '〇': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+const kanNum = k => { let n = 0, cur = 0; for (const ch of k) { if (ch in KANJI_N) cur = KANJI_N[ch]; else { const u = { '十': 10, '百': 100, '千': 1000 }[ch]; n += (cur || 1) * u; cur = 0; } } return String(n + cur); };
+const UNIT_EQ = [[/^(ミリ|ﾐﾘ)$/, 'mm'], [/^(センチ)$/, 'cm'], [/^(ヶ所|ケ所|か所|カ所|ヵ所|箇所)$/, '箇所'], [/^度$/, '°'], [/^(キロ)$/, 'kg']];
+const toks = s => { const t = String(s || '').normalize('NFKC').replace(/[〇一二三四五六七八九十百千]+(?=\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|箇|段|列|組|式|対|台|セット))/g, kanNum);
+  return (t.match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*(?:\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|段|列|組|式|対|台|セット|ミリ|センチ|キロ|度|秒|分|時間))?/g) || [])
+    .map(x => { const m = /^(.*?\d[A-Za-z0-9.\-\/φ×°~～]*)\s*(\D*)$/.exec(x); if (!m || !m[2]) return x; let u = m[2]; for (const [re, v] of UNIT_EQ) if (re.test(u)) u = v; return m[1] + u; }).sort().join('|'); };

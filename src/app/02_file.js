@@ -37,5 +37,9 @@ async function openFile(f) {
 async function rebuild() {
   S.bk = await XLS.Book.open(S.orig.slice(0), JSZip);
   S.cb = new XLS.CheckBook(S.bk);
-  for (const op of S.ops) apply(op, true);
+  // 途中の操作が再現できなかったときは、そこまでで止めて知らせる（間違ったページに書き込まないように）
+  for (let i = 0; i < S.ops.length; i++) {
+    try { apply(S.ops[i], true); }
+    catch (e) { console.error(e); const n = S.ops.length - i; S.ops = S.ops.slice(0, i); if (typeof persistOps === 'function') persistOps(); setTimeout(() => toast(`変更のうち最後の${n}件を再現できなかったため、取り消しました`), 0); S.bk = await XLS.Book.open(S.orig.slice(0), JSZip); S.cb = new XLS.CheckBook(S.bk); for (const op of S.ops) apply(op, true); break; }
+  }
 }

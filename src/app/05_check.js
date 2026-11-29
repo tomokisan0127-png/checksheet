@@ -503,6 +503,7 @@ function showResults(R, opt) {
   $('#ckNone').onclick = () => { R.forEach(r => { r.on = false; (r.fixes || []).forEach(x => x.on = false); }); showResults(R, opt); };
   $('#ckApply').onclick = async () => {
     const m = new Map(); const struct = []; let bad = null;
+    for (const r of R) if (r.on && r.kind === 'edit' && r.changed && (hasBl(r.item) || hasBl(r.std))) { await modal({ title: '□□ が残っています', body: `<p>${esc(tLabel(r.t))} の文言に「□□」が残っています。「✎ 文言を直す」で埋めてから反映してください。</p>`, buttons: ['|', { label: 'わかった', cls: 'pri' }] }); return; }
     for (const r of R) if (r.on && r.kind === 'edit' && r.changed) m.set(r.t.key + '#' + r.t.i, { t: r.t, d: { item: r.item, std: r.std }, kind: '文言修正' });
     for (const r of R) for (const x of r.fixes || []) {
       if (!x.on) continue; const k = x.t.key + '#' + x.t.i;
@@ -533,7 +534,7 @@ async function runBatch(edits, struct) {
       if (x.del) { const op = { t: 'del', key: key(p), i: x.t.i, info: { kind: '削除', title: S.cb.title(p), label: label(p), toc: p.toc, example: p.example } }; apply(op, false); S.ops.push(op); continue; }
       for (let j = x.adds.length - 1; j >= 0; j--) { const p2 = pageByKey(x.t.key); const d = { item: x.adds[j].item }; if (p2.cols.std) d.std = x.adds[j].std; const op = { t: 'add', key: key(p2), i: x.t.i, d, info: { kind: '追加', title: S.cb.title(p2), label: label(p2), toc: p2.toc, example: p2.example } }; apply(op, false); S.ops.push(op); }
     }
-  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); }
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   persistOps(); busy(false); render();
 }
 function tagsHtml(tags) {
