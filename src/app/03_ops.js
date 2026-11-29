@@ -4,11 +4,11 @@ function pageByKey(k) { if (!k) return null; const i = k.lastIndexOf('#'); const
 function label(p) { const cb = S.cb; const no = cb.pageNo(p), t = cb.totalOf(p); const pre = p.toc ? p.toc.replace(/目次/, '') : ''; return no ? `${pre}${no}/${t || '?'}` : p.sheet.name.trim(); }
 // 操作した日付を操作ログに残し、やり直し（再生）でも同じ日付のメモになるようにする
 function apply(op, replay) {
-  if (!op.day) op.day = REAL_TODAY;
+  if (!op.day) op.day = nowDay(); // 操作したその日の日付（開いたまま日をまたいでもずれない）
   if (op.key && !pageByKey(op.key)) throw new Error('対象のページが見つかりません');
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(op.day); const keep = S.cb.today;
   today = op.day; if (m) S.cb.today = new Date(+m[1], +m[2] - 1, +m[3]);
-  try { return apply0(op, replay); } finally { today = REAL_TODAY; S.cb.today = keep; }
+  try { return apply0(op, replay); } finally { today = nowDay(); S.cb.today = new Date(); }
 }
 function apply0(op, replay) {
   const cb = S.cb, b = S.bk; let p = op.key ? pageByKey(op.key) : null; let res = null;
