@@ -21,7 +21,7 @@ function aiPages(scope) {
 }
 function aiTargets(scope) {
   const cb = S.cb; const t = [];
-  aiPages(scope).forEach(p => p.items.forEach((it, i) => { const o = cb.readItem(p, it); if (!(o.item || '').trim() || /^no\.?$/i.test(String(o.no).trim()) || /^チェック項目$/.test(o.item.trim())) return; t.push({ id: t.length + 1 + '', key: key(p), i, page: cb.title(p), label: label(p), no: o.no, item: o.item || '', std: o.std || '' }); }));
+  aiPages(scope).forEach(p => p.items.forEach((it, i) => { if (it.sec) return; const o = cb.readItem(p, it); if (!(o.item || '').trim() || /^no\.?$/i.test(String(o.no).trim()) || /^チェック項目$/.test(o.item.trim())) return; t.push({ id: t.length + 1 + '', key: key(p), i, page: cb.title(p), label: label(p), no: o.no, item: o.item || '', std: o.std || '' }); }));
   return t;
 }
 const sigOf = tg => tg.map(t => t.key + '|' + t.i + '|' + t.item + '|' + t.std).join('\n');

@@ -747,6 +747,10 @@ class CheckBook {
       if (other && cur) { cur.r2 = r; continue; }
       cur = null;
     }
+    // 大項目：同じページの中の「見出し（例：WEBカメラSA）＋表の見出し行（No／チェック項目…）」のまとまり
+    // 項目の並び（index）は変えずに印だけ付ける（保存済みの操作ログと番号がずれないように）
+    const isHdrRow = r => HDR.item.test(norm(b.val(sh, r, C.item))) && (!C.no || HDR.no.test(norm(b.val(sh, r, C.no))));
+    p.items.forEach((it, i) => { if (!isHdrRow(it.r1)) return; it.sec = 'hdr'; const t = p.items[i - 1]; if (t && !t.sec && C.no && b.val(sh, t.r1, C.no) === '' && b.val(sh, t.r1, C.item) !== '') t.sec = 'title'; });
     // 最後の項目の後ろの空き行（書式だけある行）
     p.blank = [];
     const last = p.items.length ? p.items[p.items.length - 1].r2 : p.hdr;
@@ -816,7 +820,9 @@ class CheckBook {
     if (after === p.items.length - 1 && p.blank && p.blank.length) r = p.blank[0];
     else {
       r = prev ? prev.r2 + 1 : p.hdr + 1;
-      const tpl = prev ? prev.r1 : (p.items[0] ? p.items[0].r1 : p.hdr + 1);
+      // 大項目の見出しのすぐ下に入れるときは、見出しではなく普通の項目の書式をひな形にする
+      const norm0 = prev && prev.sec ? (p.items.slice(after + 1).find(x => !x.sec) || p.items.find(x => !x.sec)) : null;
+      const tpl = prev ? (prev.sec ? (norm0 ? norm0.r1 : prev.r1) : prev.r1) : (p.items[0] ? p.items[0].r1 : p.hdr + 1);
       const pa = b.printArea(sh);
       b.shiftRows(sh, r, 1, tpl);
       if (pa && pa.r2 === r - 1 && p.end >= r - 1) b.setPrintAreaEnd(sh, r);
@@ -825,10 +831,11 @@ class CheckBook {
       if (C.proc && prev && !newGroup) { const m = b.merges(sh).find(x => x.g && x.g.c1 === C.proc && x.g.r2 === r - 1 && x.g.r1 <= prev.r1); if (m) { m.g.r2 = r; m.el.setAttribute('ref', aRange(m.g)); } }
       if (C.proc && prev && !newGroup && !b.mergeAt(sh, r, C.proc) && b.val(sh, prev.r1, C.proc) !== '' && !b.mergeAt(sh, prev.r1, C.proc)) { this._mergeAdd(sh, { r1: prev.r1, c1: C.proc, r2: r, c2: C.proc }); }
       // 1 行項目の横結合を複製
-      if (prev) for (const m of b.merges(sh)) if (m.g && m.g.r1 === prev.r1 && m.g.r2 === prev.r1 && m.g.c1 !== m.g.c2) this._mergeAdd(sh, { r1: r, c1: m.g.c1, r2: r, c2: m.g.c2 });
+      const tplA = tpl >= r ? tpl + 1 : tpl; // 行を入れた後の、ひな形の行番号
+      if (prev) for (const m of b.merges(sh)) if (m.g && m.g.r1 === tplA && m.g.r2 === tplA && m.g.c1 !== m.g.c2) this._mergeAdd(sh, { r1: r, c1: m.g.c1, r2: r, c2: m.g.c2 });
       // 行の高さは項目テンプレートに合わせる（作業列の文字は複製）
     }
-    if (C.work) { const w = prev ? b.val(sh, prev.r1, C.work) : (p.items[0] ? b.val(sh, p.items[0].r1, C.work) : ''); if (w && !b.val(sh, r, C.work)) b.set(sh, r, C.work, w, { keepNum: false }); }
+    if (C.work) { const src = prev && prev.sec ? (p.items.find(x => !x.sec) || null) : prev; const w = src ? b.val(sh, src.r1 + (src.r1 >= r && src !== prev ? 1 : 0), C.work) : (p.items[0] ? b.val(sh, p.items[0].r1, C.work) : ''); if (w && !b.val(sh, r, C.work)) b.set(sh, r, C.work, w, { keepNum: false }); }
     const it = { r1: r, r2: r };
     if (C.no) { const f0 = after < 0 && p.items[0] ? parseFloat(b.val(sh, p.items[0].r1 + (r <= p.items[0].r1 ? 1 : 0), C.no)) : NaN; b.set(sh, r, C.no, f0 > 0 ? f0 : 0); }
     this.writeItem(p, it, data, '追加');
@@ -860,7 +867,59 @@ class CheckBook {
     if (p.sheet.memoCol) { const swap = (x, y) => { this.b.set(p.sheet, x.r1, p.sheet.memoCol, dotDate(this.today) + ' 順番変更', { keepNum: false }); }; swap(p.items[idx]); swap(p.items[j]); }
     return p;
   }
-  canMove(p, idx, d) { const j = idx + d; if (j < 0 || j >= p.items.length) return false; const a = p.items[idx], b = p.items[j]; return a.r1 === a.r2 && b.r1 === b.r2; }
+  canMove(p, idx, d) { const j = idx + d; if (j < 0 || j >= p.items.length) return false; const a = p.items[idx], b = p.items[j]; return !a.sec && !b.sec && a.r1 === a.r2 && b.r1 === b.r2; }
+  // 大項目を追加：after の項目の下に「空き行・見出し・空き行・表の見出し行・項目」を入れる（見出しと表の見出しはこのページの書式をまねる）
+  addSection(p, after, title, list) {
+    const b = this.b, sh = p.sheet, C = p.cols; if (!C) throw new Error('チェック項目の表がないページです');
+    title = String(title || '').trim(); if (!title) throw new Error('大項目の名前を入れてください');
+    list = (list && list.length ? list : [{}]).slice(0, 50);
+    const its = p.items; if (after == null || after < -1 || after >= its.length) after = its.length - 1;
+    const prev = after >= 0 ? its[after] : null; if (prev && prev.sec) throw new Error('見出しのすぐ下には入れられません');
+    const at = prev ? prev.r2 + 1 : p.hdr + 1, n = list.length;
+    const pa = b.printArea(sh); const paEnd = pa && pa.r2 === at - 1;
+    const tplItem = (prev || its.find(x => !x.sec) || { r1: null }).r1;
+    const st = (r, c) => { const el = r ? b.cellEl(sh, r, c) : null; return el ? el.getAttribute('s') : null; };
+    const hmerges = r => b.merges(sh).map(m => m.g).filter(g => g && g.r1 === r && g.r2 === r && g.c1 !== g.c2);
+    const tR = p.title ? p.title.r : null, tC = p.title ? p.title.c : C.item;
+    const tMer = tR ? hmerges(tR) : [], hMer = hmerges(p.hdr), iMer = tplItem ? hmerges(tplItem) : [];
+    const hdrCells = kids(b.rows(sh).get(p.hdr) || mk(sh.doc, 'row'), 'c').map(c => ({ c: pRef(c.getAttribute('r')).c, v: b.val(sh, p.hdr, pRef(c.getAttribute('r')).c) })).filter(x => x.v !== '');
+    const work = C.work && tplItem ? b.val(sh, tplItem, C.work) : '';
+    const htOf = r => { const row = r ? b.rows(sh).get(r) : null; return row && row.getAttribute('ht'); };
+    const tHt = htOf(tR);
+    b.shiftRows(sh, at, 3);                       // 空き・見出し・空き
+    b.shiftRows(sh, at + 3, 1, p.hdr);            // 表の見出し行（No／チェック項目…）
+    b.shiftRows(sh, at + 4, n, tplItem ? tplItem + (tplItem >= at ? 4 : 0) : p.hdr); // 項目
+    const tr = at + 1, hr = at + 3;
+    b.set(sh, tr, tC, title, { keepNum: false, ...(st(tR, tC) ? { style: st(tR, tC) } : {}) });
+    for (const g of tMer) this._mergeAdd(sh, { r1: tr, c1: g.c1, r2: tr, c2: g.c2 });
+    if (tHt) { const row = b.rows(sh).get(tr); if (row) { row.setAttribute('ht', tHt); row.setAttribute('customHeight', '1'); } }
+    for (const x of hdrCells) b.set(sh, hr, x.c, x.v, { keepNum: false });
+    for (const g of hMer) this._mergeAdd(sh, { r1: hr, c1: g.c1, r2: hr, c2: g.c2 });
+    list.forEach((d, j) => {
+      const r = hr + 1 + j;
+      if (C.no) b.set(sh, r, C.no, j + 1);
+      if (C.item) b.set(sh, r, C.item, String(d.item || ''), { keepNum: false });
+      if (C.std && d.std) b.set(sh, r, C.std, String(d.std), { keepNum: false });
+      if (C.work && work) b.set(sh, r, C.work, work, { keepNum: false });
+      for (const g of iMer) this._mergeAdd(sh, { r1: r, c1: g.c1, r2: r, c2: g.c2 });
+      this.memo(p, r, '追加');
+    });
+    this.memo(p, tr, '大項目追加');
+    if (paEnd) b.setPrintAreaEnd(sh, hr + n);
+    this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
+  }
+  // 大項目の見出しを消す（見出し・表の見出し行と、その上の空き行）。項目は残り、上の大項目の続きの番号になる
+  deleteSection(p, idx) {
+    const b = this.b, sh = p.sheet, its = p.items; let it = its[idx]; if (!it || !it.sec) throw new Error('大項目の見出しではありません');
+    const h = it.sec === 'hdr' ? idx : (its[idx + 1] && its[idx + 1].sec === 'hdr' ? idx + 1 : -1); if (h < 0) throw new Error('表の見出し行が見つかりません');
+    const t = its[h - 1] && its[h - 1].sec === 'title' ? h - 1 : h;
+    let start = its[t].r1; const lim = t > 0 ? its[t - 1].r2 + 1 : p.hdr + 1;
+    const C = p.cols; const empty = r => ![C.no, C.item, C.std].some(c => c && b.val(sh, r, c) !== '');
+    while (start - 1 >= lim && empty(start - 1)) start--;
+    const end = its[h].r2;
+    b.shiftRows(sh, start, -(end - start + 1));
+    this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
+  }
   renumber(p) {
     if (!p || !p.cols || !p.cols.no) return;
     const sh = p.sheet; const pages = [p];

@@ -20,7 +20,7 @@ function origPageOf(p) {
 }
 function itemsOf(cb, p) {
   if (!p || !p.cols) return [];
-  return p.items.map(it => { const o = cb.readItem(p, it); return { no: o.no, item: o.item || '', std: o.std || '', proc: o.procTop ? (o.proc || '') : '', work: o.work || '', rr: { r1: it.r1, r2: it.r2 } }; }).filter(o => (o.item + o.std).trim());
+  return p.items.filter(it => it.sec !== 'hdr').map(it => { const o = cb.readItem(p, it); return { no: o.no, item: o.item || '', std: o.std || '', proc: o.procTop ? (o.proc || '') : '', work: o.work || '', rr: { r1: it.r1, r2: it.r2 } }; }).filter(o => (o.item + o.std).trim());
 }
 // 項目の並びを比べて、同じ／変更／追加／削除 に分ける
 function diffItems(A, B) {

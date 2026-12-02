@@ -53,22 +53,25 @@ function renderPage() {
     html += S.sel ? selBar(p) : `<div class="pvbar"><p class="meta" style="margin:0;flex:1">項目をタップすると編集・並べ替え・削除ができます。Noは自動で振り直します。</p><button class="sm" id="selOn">☑ 選んで移動・コピー</button></div>`;
     html += `<div class="items${S.sel ? ' selmode' : ''}">`;
     p.items.forEach((it, i) => {
+      if (it.sec === 'hdr') return; // 表の見出し行（No／チェック項目…）は大項目の帯にまとめて見せる
       const o = cb.readItem(p, it); const isToday = (o.memo || '').startsWith(today);
+      if (it.sec === 'title') { html += `<button class="secband${isToday ? ' chg' : ''}${S.sel ? ' dis' : ''}" data-sec="${i}"><span class="lb">大項目</span><span class="t">${esc(o.item)}</span><span class="ed">${S.sel ? '' : '✎'}</span>${o.memo ? `<span class="memo${isToday ? ' today' : ''}">${esc(o.memo)}</span>` : ''}</button>`; return; }
       const sec = o.no === '' && p.cols.no;
       html += `<button class="card${isToday ? ' chg' : ''}${S.sel && S.sel.has(i) ? ' sel' : ''}" data-i="${i}"${S.sel ? ` aria-pressed="${S.sel.has(i)}"` : ''}>${S.sel ? `<span class="ck" aria-hidden="true">${S.sel.has(i) ? '✓' : ''}</span>` : ''}<span class="n${sec ? ' sec' : ''}">${sec ? '見' : esc(o.no)}</span>${o.proc && (o.procTop || i === 0) ? `<span class="proc">${esc(o.proc)}</span>` : ''}<span class="it">${esc(o.item) || '<span style="color:var(--sub)">（空欄）</span>'}</span>${o.std ? `<span class="std">${esc(o.std)}</span>` : ''}${o.memo ? `<span class="memo${isToday ? ' today' : ''}">${esc(o.memo)}</span>` : ''}</button>`;
     });
     if (!p.items.length) html += `<p class="meta" style="text-align:center;padding:24px 0">まだ項目がありません。下のボタンから追加してください。</p>`;
-    html += `</div><button class="add" id="addEnd">＋ 最後に項目を追加</button>` + inlineTablesHtml(p) + `<div class="addrow"><button class="add" id="addFig">＋ 図・表を入れる<small>写真・図面に書き込み／自由な表</small></button><button class="add" id="addTbl">＋ 簡易表（セル）<small>列の幅はページに合わせる</small></button></div>`;
+    html += `</div><div class="addrow"><button class="add" id="addEnd">＋ 最後に項目を追加</button><button class="add" id="addSec">＋ 大項目を追加<small>例：操作スタンドSA（No.1から）</small></button></div>` + inlineTablesHtml(p) + `<div class="addrow"><button class="add" id="addFig">＋ 図・表を入れる<small>写真・図面に書き込み／自由な表</small></button><button class="add" id="addTbl">＋ 簡易表（セル）<small>列の幅はページに合わせる</small></button></div>`;
   } else if (S.mode === 'preview') html += renderPreview(p); else html += gridHtml(p);
   $('#main').innerHTML = html;
   if ($('#ckPage')) $('#ckPage').onclick = () => openAi(p); if ($('#exPage')) $('#exPage').onclick = () => openExport(p);
   for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => { S.mode = b.dataset.m; renderPage(); };
   if (S.mode === 'items') {
+    for (const c of document.querySelectorAll('.secband')) c.onclick = () => { if (!S.sel) editSection(p, +c.dataset.sec); };
     for (const c of document.querySelectorAll('.card')) c.onclick = () => { const i = +c.dataset.i; if (S.sel) { S.sel.has(i) ? S.sel.delete(i) : S.sel.add(i); const y = scrollY; renderPage(); scrollTo(0, y); return; } editItem(p, i); };
     if ($('#selOn')) $('#selOn').onclick = () => { S.sel = new Set(); S.selKey = key(p); renderPage(); };
     bindSel(p);
     if (S.flash != null) { const c = document.querySelector(`.card[data-i="${S.flash}"]`); S.flash = null; if (c) { c.classList.add('flash'); setTimeout(() => c.scrollIntoView({ block: 'center' }), 0); } }
-    $('#addEnd').onclick = () => addItem(p, p.items.length - 1); bindInlineTables(p);
+    $('#addEnd').onclick = () => addItem(p, p.items.length - 1); $('#addSec').onclick = () => addSectionDlg(p); bindInlineTables(p);
   } else if (S.mode === 'preview') bindPreview(); else { bindGrid(p); if (S.gridRow) { const th = document.querySelector(`.g th.rh[data-r="${S.gridRow}"]`); S.gridRow = null; if (th) setTimeout(() => { th.scrollIntoView({ block: 'start' }); th.closest('.gridwrap').scrollTop = Math.max(0, th.offsetTop - 40); }, 0); } }
 }
 
@@ -93,16 +96,44 @@ async function editItem(p, i) {
   if (changed) await run({ t: 'edit', key: key(p), i, d }, { kind: '変更' });
   const p2 = pageByKey(S.pageKey);
   if (r.v === 'del') { if (await ask('項目を削除', `「${(o.item || '').slice(0, 40)}」を削除します。行ごと消えて、下の項目が詰まります。`, '削除する', 'pri')) run({ t: 'del', key: key(p2), i }, { kind: '削除' }); }
-  if (r.v === 'up' || r.v === 'down') { const dd = r.v === 'up' ? -1 : 1; if (!S.cb.canMove(p2, i, dd)) { toast(i + dd < 0 || i + dd >= p2.items.length ? 'これ以上動かせません' : '複数行の項目は「表で編集」で動かしてください'); return; } run({ t: 'move', key: key(p2), i, d: dd }, { kind: '変更' }); }
+  if (r.v === 'up' || r.v === 'down') { const dd = r.v === 'up' ? -1 : 1; if (!S.cb.canMove(p2, i, dd)) { toast(i + dd < 0 || i + dd >= p2.items.length ? 'これ以上動かせません' : p2.items[i + dd].sec ? '大項目の見出しをまたいでは動かせません（「選んで移動」を使ってください）' : '複数行の項目は「表で編集」で動かしてください'); return; } run({ t: 'move', key: key(p2), i, d: dd }, { kind: '変更' }); }
   if (r.v === 'add') addItem(p2, i);
 }
 async function addItem(p, after) {
-  const base = after >= 0 ? { ...S.cb.readItem(p, p.items[after]), item: '', std: '', procTop: true } : { proc: '', item: '', std: '', procTop: true, work: p.cols.work && p.blank && p.blank[0] ? S.bk.val(p.sheet, p.blank[0], p.cols.work) : '' };
+  // 大項目の見出しの下に入れるときは、その下の普通の項目を元にする（作業欄の「初 / 繰」など）
+  const srcI = after >= 0 && p.items[after].sec ? p.items.findIndex((x, j) => j > after && !x.sec) : after;
+  const base = after >= 0 ? (srcI >= 0 ? { ...S.cb.readItem(p, p.items[srcI]), item: '', std: '', procTop: true } : { proc: '', item: '', std: '', procTop: true, work: '' }) : { proc: '', item: '', std: '', procTop: true, work: p.cols.work && p.blank && p.blank[0] ? S.bk.val(p.sheet, p.blank[0], p.cols.work) : '' };
   const r = await modal({ title: '項目を追加', body: itemFields(p, base), buttons: ['|', { label: 'やめる', value: null }, { label: '追加', value: 'ok', cls: 'pri' }] });
   if (r.v !== 'ok') return;
-  const d = r.data; if (after >= 0) { const o = S.cb.readItem(p, p.items[after]); if (d.proc === o.proc) delete d.proc; }
+  const d = r.data; if (after >= 0 && !p.items[after].sec) { const o = S.cb.readItem(p, p.items[after]); if (d.proc === o.proc) delete d.proc; }
   if (d.work === '') delete d.work;
   run({ t: 'add', key: key(p), i: after, d }, { kind: '追加' });
+}
+
+/* ---- 大項目（同じページの中の見出し付きのまとまり） ---- */
+async function addSectionDlg(p) {
+  const its = p.items; let opts = '';
+  its.forEach((it, i) => { if (it.sec) return; const o = S.cb.readItem(p, it); opts += `<option value="${i}">No.${esc(o.no || '-')}「${esc(short(o.item, 20))}」の下</option>`; });
+  const lastNorm = (() => { for (let i = its.length - 1; i >= 0; i--) if (!its[i].sec) return i; return -1; })();
+  const body = fld('大項目の名前', 'title', '', false).replace('<input', '<input placeholder="例：操作スタンドＳＡ"')
+    + `<label class="f" for="f_pos">入れる場所</label><select id="f_pos">${opts.replace(` value="${lastNorm}"`, ` value="${lastNorm}" selected`) || '<option value="-1">表の先頭</option>'}</select>`
+    + `<p class="meta" style="margin:6px 0 10px">ふつうは最初に選ばれている「最後の項目の下」のままでOKです。途中に入れると、その下の項目は新しい大項目に入り、No.1から振り直します。</p>`
+    + fld('最初のチェック項目', 'item', '') + (p.cols.std ? fld('基準値／測定具', 'std', '') : '')
+    + `<p class="meta">見出しと「No／チェック項目…」の行は、このページの書式をまねて作ります。項目はあとから「＋下に追加」で増やせます。</p>`;
+  const r = await modal({ title: '大項目を追加', body, buttons: ['|', { label: 'やめる', value: null }, { label: '追加', value: 'ok', cls: 'pri', check: () => { if (!$('#f_title').value.trim()) { $('#f_title').focus(); toast('大項目の名前を入れてください'); return false; } return true; } }] });
+  if (r.v !== 'ok') return;
+  const pos = +$('#f_pos').value; const d = r.data;
+  await run({ t: 'addSec', key: key(p), i: pos, title: d.title.trim(), items: [{ item: d.item || '', std: d.std || '' }] }, { kind: '大項目追加' });
+}
+async function editSection(p, i) {
+  const o = S.cb.readItem(p, p.items[i]);
+  const r = await modal({ title: '大項目', body: fld('大項目の名前', 'title', o.item, false) + '<p class="meta">「見出しを消す」と、見出しと「No／チェック項目…」の行だけを消します。中の項目は残り、上の項目の続きの番号になります。</p>', buttons: [{ label: '見出しを消す', value: 'del', cls: 'danger' }, '|', { label: '＋最初に項目を追加', value: 'add' }, { label: '保存', value: 'save', cls: 'pri' }] });
+  if (!r.v) return;
+  const t = (r.data.title || '').trim();
+  if (t && t !== o.item) await run({ t: 'edit', key: key(p), i, d: { item: t } }, { kind: '大項目名変更' });
+  const p2 = pageByKey(S.pageKey);
+  if (r.v === 'del') { if (await ask('見出しを消す', `大項目「${short(o.item, 30)}」の見出しを消します。中の項目は残ります。`, '消す', 'danger')) await run({ t: 'delSec', key: key(p2), i }, { kind: '大項目削除' }); }
+  if (r.v === 'add') { const h = p2.items[i + 1] && p2.items[i + 1].sec === 'hdr' ? i + 1 : i; addItem(p2, h); }
 }
 
 /* ---- 表編集 ---- */
