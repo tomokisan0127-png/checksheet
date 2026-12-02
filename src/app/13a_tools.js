@@ -11,7 +11,7 @@ function findHits() {
   const F = S.find; const q = F.q; if (!q.trim()) return [];
   const re = new RegExp(reEsc(q), 'gi'); const doRep = F.rep !== '' || F.erase; const out = [];
   for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => {
-    const o = S.cb.readItem(p, it);
+    if (it.sec === 'hdr') return; const o = S.cb.readItem(p, it);
     for (const f of ['item', 'std', 'proc', 'work']) {
       if (!F.fields[f] || !p.cols[f]) continue; if (f === 'proc' && !o.procTop) continue; // 工程はまとまりの先頭だけ（同じ工程名を何度も直さない）
       const v = String(o[f] || ''); re.lastIndex = 0; if (!re.test(v)) continue;
@@ -75,7 +75,7 @@ async function findApply(list) {
 /* ---- 保存前チェック（最後の関所） ---- */
 function preSaveIssues() {
   const out = [];
-  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => { const o = S.cb.readItem(p, it); for (const f of ['item', 'std']) if (String(o[f] || '').includes(BL)) out.push({ lv: 'hi', kind: '□□ が残っている', p, i, no: o.no, f, text: o[f] }); });
+  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => { if (it.sec) return; const o = S.cb.readItem(p, it); for (const f of ['item', 'std']) if (String(o[f] || '').includes(BL)) out.push({ lv: 'hi', kind: '□□ が残っている', p, i, no: o.no, f, text: o[f] }); });
   if (origReady()) for (const c of changedPages()) if (c.p && c.p.cols) for (const x of c.rows) {
     if (x.t !== 'chg') continue; const fs = ['item', 'std'].filter(f => toks(x.a[f]) !== toks(x.b[f])); if (!fs.length) continue;
     out.push({ lv: 'md', kind: '数字・単位が変わった', p: c.p, i: itemIndexAt(c.p, x.br), no: x.b.no, f: fs[0], a: x.a[fs[0]], b: x.b[fs[0]] });

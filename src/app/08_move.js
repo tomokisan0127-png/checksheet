@@ -49,12 +49,12 @@ const kid1 = (el, n) => { for (let x = el.firstChild; x; x = x.nextSibling) if (
 /* ---- 項目の選択 ---- */
 function selBar(p) {
   const n = S.sel ? S.sel.size : 0;
-  return `<div class="selbar" id="selBar"><span class="cnt"><b>${n}</b> 件を選択中</span><button class="sm" id="selAll">${n === p.items.length ? '全部外す' : '全部選ぶ'}</button><button class="sm" id="selMove"${n ? '' : ' disabled'}>移動</button><button class="sm" id="selCopy"${n ? '' : ' disabled'}>コピー</button><button class="sm danger" id="selDel"${n ? '' : ' disabled'}>削除</button><button class="sm" id="selX">終わる</button></div>`;
+  return `<div class="selbar" id="selBar"><span class="cnt"><b>${n}</b> 件を選択中</span><button class="sm" id="selAll">${n && n === p.items.filter(x => !x.sec).length ? '全部外す' : '全部選ぶ'}</button><button class="sm" id="selMove"${n ? '' : ' disabled'}>移動</button><button class="sm" id="selCopy"${n ? '' : ' disabled'}>コピー</button><button class="sm danger" id="selDel"${n ? '' : ' disabled'}>削除</button><button class="sm" id="selX">終わる</button></div>`;
 }
 function bindSel(p) {
   if (!$('#selBar')) return;
   $('#selX').onclick = () => { S.sel = null; renderPage(); };
-  $('#selAll').onclick = () => { S.sel = S.sel.size === p.items.length ? new Set() : new Set(p.items.map((_, i) => i)); renderPage(); };
+  $('#selAll').onclick = () => { const all = p.items.map((x, i) => x.sec ? -1 : i).filter(i => i >= 0); S.sel = S.sel.size === all.length ? new Set() : new Set(all); renderPage(); };
   $('#selMove').onclick = () => xferDialog(p, 'move');
   $('#selCopy').onclick = () => xferDialog(p, 'copy');
   $('#selDel').onclick = async () => { const n = S.sel.size; if (!(await ask('まとめて削除', `選んだ ${n} 件の項目を削除します。下の項目が詰まります。`, '削除する', 'danger'))) return; const idx = [...S.sel]; S.sel = null; await run({ t: 'dels', key: key(p), idx }, { kind: '削除' }); toast(n + '件を削除しました'); };
@@ -67,7 +67,7 @@ function pageOptions(sel) {
 }
 function posOptions(p) {
   const cb = S.cb; let h = '<option value="-1">いちばん上</option>';
-  p.items.forEach((it, i) => { const o = cb.readItem(p, it); h += `<option value="${i}"${i === p.items.length - 1 ? ' selected' : ''}>No.${esc(o.no || '-')}「${esc(short(o.item, 22))}」の下</option>`; });
+  p.items.forEach((it, i) => { if (it.sec) return; const o = cb.readItem(p, it); h += `<option value="${i}"${i === p.items.length - 1 ? ' selected' : ''}>No.${esc(o.no || '-')}「${esc(short(o.item, 22))}」の下</option>`; });
   return h;
 }
 async function xferDialog(p, mode) {

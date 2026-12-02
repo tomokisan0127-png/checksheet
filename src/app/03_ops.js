@@ -17,6 +17,8 @@ function apply0(op, replay) {
     case 'ai': for (const x of op.edits) { const q = pageByKey(x.key); if (q && q.items[x.i]) cb.writeItem(q, q.items[x.i], x.d, x.kind || '文言修正'); } break;
     case 'add': res = cb.addItem(p, op.i, op.d); break;
     case 'del': res = cb.deleteItem(p, op.i); break;
+    case 'addSec': res = cb.addSection(p, op.i, op.title, op.items); break;
+    case 'delSec': res = cb.deleteSection(p, op.i); break;
     case 'move': cb.moveItem(p, op.i, op.d); break;
     case 'title': cb.setTitle(p, op.v); break;
     case 'addPage': res = cb.addPage(p, op.v, op.mode, op.pos ? pageByKey(op.pos) : null); break;

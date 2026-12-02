@@ -284,6 +284,14 @@ mark.q{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 .toast .tbtn{background:#fff;color:var(--ink);border:0;border-radius:8px;padding:8px 12px;font-weight:700;min-height:40px}
 .pschk{padding:8px 12px;border-radius:10px;margin-bottom:10px;font-size:14px;font-weight:700}
 .pschk.ok{background:var(--ok-bg);color:var(--ok-tx)}.pschk.ng{background:var(--md-bg);color:var(--md-tx)}
+/* 大項目（同じページの中の見出し付きのまとまり） */
+.secband{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;width:100%;text-align:left;margin:14px 0 2px;padding:10px 12px;border:0;border-left:6px solid var(--pri);border-radius:10px;background:var(--pri-bg,#eaf1fb);color:var(--ink);font-weight:700;min-height:48px}
+.secband .lb{font-size:12px;font-weight:700;color:var(--pri);border:1.5px solid var(--pri);border-radius:6px;padding:1px 6px;background:#fff}
+.secband .t{flex:1;font-size:17px;min-width:0;overflow-wrap:anywhere}
+.secband .ed{color:var(--sub);font-size:16px}
+.secband .memo{flex-basis:100%;font-size:12px;font-weight:400;color:var(--sub)}.secband .memo.today{color:var(--md-tx)}
+.secband.chg{box-shadow:inset 0 0 0 2px var(--mark)}
+.secband.dis{opacity:.7}
 </style>
 </head>
 <body>
@@ -1061,6 +1069,10 @@ class CheckBook {
       if (other && cur) { cur.r2 = r; continue; }
       cur = null;
     }
+    // 大項目：同じページの中の「見出し（例：WEBカメラSA）＋表の見出し行（No／チェック項目…）」のまとまり
+    // 項目の並び（index）は変えずに印だけ付ける（保存済みの操作ログと番号がずれないように）
+    const isHdrRow = r => HDR.item.test(norm(b.val(sh, r, C.item))) && (!C.no || HDR.no.test(norm(b.val(sh, r, C.no))));
+    p.items.forEach((it, i) => { if (!isHdrRow(it.r1)) return; it.sec = 'hdr'; const t = p.items[i - 1]; if (t && !t.sec && C.no && b.val(sh, t.r1, C.no) === '' && b.val(sh, t.r1, C.item) !== '') t.sec = 'title'; });
     // 最後の項目の後ろの空き行（書式だけある行）
     p.blank = [];
     const last = p.items.length ? p.items[p.items.length - 1].r2 : p.hdr;
@@ -1130,7 +1142,9 @@ class CheckBook {
     if (after === p.items.length - 1 && p.blank && p.blank.length) r = p.blank[0];
     else {
       r = prev ? prev.r2 + 1 : p.hdr + 1;
-      const tpl = prev ? prev.r1 : (p.items[0] ? p.items[0].r1 : p.hdr + 1);
+      // 大項目の見出しのすぐ下に入れるときは、見出しではなく普通の項目の書式をひな形にする
+      const norm0 = prev && prev.sec ? (p.items.slice(after + 1).find(x => !x.sec) || p.items.find(x => !x.sec)) : null;
+      const tpl = prev ? (prev.sec ? (norm0 ? norm0.r1 : prev.r1) : prev.r1) : (p.items[0] ? p.items[0].r1 : p.hdr + 1);
       const pa = b.printArea(sh);
       b.shiftRows(sh, r, 1, tpl);
       if (pa && pa.r2 === r - 1 && p.end >= r - 1) b.setPrintAreaEnd(sh, r);
@@ -1139,10 +1153,11 @@ class CheckBook {
       if (C.proc && prev && !newGroup) { const m = b.merges(sh).find(x => x.g && x.g.c1 === C.proc && x.g.r2 === r - 1 && x.g.r1 <= prev.r1); if (m) { m.g.r2 = r; m.el.setAttribute('ref', aRange(m.g)); } }
       if (C.proc && prev && !newGroup && !b.mergeAt(sh, r, C.proc) && b.val(sh, prev.r1, C.proc) !== '' && !b.mergeAt(sh, prev.r1, C.proc)) { this._mergeAdd(sh, { r1: prev.r1, c1: C.proc, r2: r, c2: C.proc }); }
       // 1 行項目の横結合を複製
-      if (prev) for (const m of b.merges(sh)) if (m.g && m.g.r1 === prev.r1 && m.g.r2 === prev.r1 && m.g.c1 !== m.g.c2) this._mergeAdd(sh, { r1: r, c1: m.g.c1, r2: r, c2: m.g.c2 });
+      const tplA = tpl >= r ? tpl + 1 : tpl; // 行を入れた後の、ひな形の行番号
+      if (prev) for (const m of b.merges(sh)) if (m.g && m.g.r1 === tplA && m.g.r2 === tplA && m.g.c1 !== m.g.c2) this._mergeAdd(sh, { r1: r, c1: m.g.c1, r2: r, c2: m.g.c2 });
       // 行の高さは項目テンプレートに合わせる（作業列の文字は複製）
     }
-    if (C.work) { const w = prev ? b.val(sh, prev.r1, C.work) : (p.items[0] ? b.val(sh, p.items[0].r1, C.work) : ''); if (w && !b.val(sh, r, C.work)) b.set(sh, r, C.work, w, { keepNum: false }); }
+    if (C.work) { const src = prev && prev.sec ? (p.items.find(x => !x.sec) || null) : prev; const w = src ? b.val(sh, src.r1 + (src.r1 >= r && src !== prev ? 1 : 0), C.work) : (p.items[0] ? b.val(sh, p.items[0].r1, C.work) : ''); if (w && !b.val(sh, r, C.work)) b.set(sh, r, C.work, w, { keepNum: false }); }
     const it = { r1: r, r2: r };
     if (C.no) { const f0 = after < 0 && p.items[0] ? parseFloat(b.val(sh, p.items[0].r1 + (r <= p.items[0].r1 ? 1 : 0), C.no)) : NaN; b.set(sh, r, C.no, f0 > 0 ? f0 : 0); }
     this.writeItem(p, it, data, '追加');
@@ -1174,7 +1189,59 @@ class CheckBook {
     if (p.sheet.memoCol) { const swap = (x, y) => { this.b.set(p.sheet, x.r1, p.sheet.memoCol, dotDate(this.today) + ' 順番変更', { keepNum: false }); }; swap(p.items[idx]); swap(p.items[j]); }
     return p;
   }
-  canMove(p, idx, d) { const j = idx + d; if (j < 0 || j >= p.items.length) return false; const a = p.items[idx], b = p.items[j]; return a.r1 === a.r2 && b.r1 === b.r2; }
+  canMove(p, idx, d) { const j = idx + d; if (j < 0 || j >= p.items.length) return false; const a = p.items[idx], b = p.items[j]; return !a.sec && !b.sec && a.r1 === a.r2 && b.r1 === b.r2; }
+  // 大項目を追加：after の項目の下に「空き行・見出し・空き行・表の見出し行・項目」を入れる（見出しと表の見出しはこのページの書式をまねる）
+  addSection(p, after, title, list) {
+    const b = this.b, sh = p.sheet, C = p.cols; if (!C) throw new Error('チェック項目の表がないページです');
+    title = String(title || '').trim(); if (!title) throw new Error('大項目の名前を入れてください');
+    list = (list && list.length ? list : [{}]).slice(0, 50);
+    const its = p.items; if (after == null || after < -1 || after >= its.length) after = its.length - 1;
+    const prev = after >= 0 ? its[after] : null; if (prev && prev.sec) throw new Error('見出しのすぐ下には入れられません');
+    const at = prev ? prev.r2 + 1 : p.hdr + 1, n = list.length;
+    const pa = b.printArea(sh); const paEnd = pa && pa.r2 === at - 1;
+    const tplItem = (prev || its.find(x => !x.sec) || { r1: null }).r1;
+    const st = (r, c) => { const el = r ? b.cellEl(sh, r, c) : null; return el ? el.getAttribute('s') : null; };
+    const hmerges = r => b.merges(sh).map(m => m.g).filter(g => g && g.r1 === r && g.r2 === r && g.c1 !== g.c2);
+    const tR = p.title ? p.title.r : null, tC = p.title ? p.title.c : C.item;
+    const tMer = tR ? hmerges(tR) : [], hMer = hmerges(p.hdr), iMer = tplItem ? hmerges(tplItem) : [];
+    const hdrCells = kids(b.rows(sh).get(p.hdr) || mk(sh.doc, 'row'), 'c').map(c => ({ c: pRef(c.getAttribute('r')).c, v: b.val(sh, p.hdr, pRef(c.getAttribute('r')).c) })).filter(x => x.v !== '');
+    const work = C.work && tplItem ? b.val(sh, tplItem, C.work) : '';
+    const htOf = r => { const row = r ? b.rows(sh).get(r) : null; return row && row.getAttribute('ht'); };
+    const tHt = htOf(tR);
+    b.shiftRows(sh, at, 3);                       // 空き・見出し・空き
+    b.shiftRows(sh, at + 3, 1, p.hdr);            // 表の見出し行（No／チェック項目…）
+    b.shiftRows(sh, at + 4, n, tplItem ? tplItem + (tplItem >= at ? 4 : 0) : p.hdr); // 項目
+    const tr = at + 1, hr = at + 3;
+    b.set(sh, tr, tC, title, { keepNum: false, ...(st(tR, tC) ? { style: st(tR, tC) } : {}) });
+    for (const g of tMer) this._mergeAdd(sh, { r1: tr, c1: g.c1, r2: tr, c2: g.c2 });
+    if (tHt) { const row = b.rows(sh).get(tr); if (row) { row.setAttribute('ht', tHt); row.setAttribute('customHeight', '1'); } }
+    for (const x of hdrCells) b.set(sh, hr, x.c, x.v, { keepNum: false });
+    for (const g of hMer) this._mergeAdd(sh, { r1: hr, c1: g.c1, r2: hr, c2: g.c2 });
+    list.forEach((d, j) => {
+      const r = hr + 1 + j;
+      if (C.no) b.set(sh, r, C.no, j + 1);
+      if (C.item) b.set(sh, r, C.item, String(d.item || ''), { keepNum: false });
+      if (C.std && d.std) b.set(sh, r, C.std, String(d.std), { keepNum: false });
+      if (C.work && work) b.set(sh, r, C.work, work, { keepNum: false });
+      for (const g of iMer) this._mergeAdd(sh, { r1: r, c1: g.c1, r2: r, c2: g.c2 });
+      this.memo(p, r, '追加');
+    });
+    this.memo(p, tr, '大項目追加');
+    if (paEnd) b.setPrintAreaEnd(sh, hr + n);
+    this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
+  }
+  // 大項目の見出しを消す（見出し・表の見出し行と、その上の空き行）。項目は残り、上の大項目の続きの番号になる
+  deleteSection(p, idx) {
+    const b = this.b, sh = p.sheet, its = p.items; let it = its[idx]; if (!it || !it.sec) throw new Error('大項目の見出しではありません');
+    const h = it.sec === 'hdr' ? idx : (its[idx + 1] && its[idx + 1].sec === 'hdr' ? idx + 1 : -1); if (h < 0) throw new Error('表の見出し行が見つかりません');
+    const t = its[h - 1] && its[h - 1].sec === 'title' ? h - 1 : h;
+    let start = its[t].r1; const lim = t > 0 ? its[t - 1].r2 + 1 : p.hdr + 1;
+    const C = p.cols; const empty = r => ![C.no, C.item, C.std].some(c => c && b.val(sh, r, c) !== '');
+    while (start - 1 >= lim && empty(start - 1)) start--;
+    const end = its[h].r2;
+    b.shiftRows(sh, start, -(end - start + 1));
+    this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
+  }
   renumber(p) {
     if (!p || !p.cols || !p.cols.no) return;
     const sh = p.sheet; const pages = [p];
@@ -1571,6 +1638,8 @@ function apply0(op, replay) {
     case 'ai': for (const x of op.edits) { const q = pageByKey(x.key); if (q && q.items[x.i]) cb.writeItem(q, q.items[x.i], x.d, x.kind || '文言修正'); } break;
     case 'add': res = cb.addItem(p, op.i, op.d); break;
     case 'del': res = cb.deleteItem(p, op.i); break;
+    case 'addSec': res = cb.addSection(p, op.i, op.title, op.items); break;
+    case 'delSec': res = cb.deleteSection(p, op.i); break;
     case 'move': cb.moveItem(p, op.i, op.d); break;
     case 'title': cb.setTitle(p, op.v); break;
     case 'addPage': res = cb.addPage(p, op.v, op.mode, op.pos ? pageByKey(op.pos) : null); break;
@@ -1673,22 +1742,25 @@ function renderPage() {
     html += S.sel ? selBar(p) : `<div class="pvbar"><p class="meta" style="margin:0;flex:1">項目をタップすると編集・並べ替え・削除ができます。Noは自動で振り直します。</p><button class="sm" id="selOn">☑ 選んで移動・コピー</button></div>`;
     html += `<div class="items${S.sel ? ' selmode' : ''}">`;
     p.items.forEach((it, i) => {
+      if (it.sec === 'hdr') return; // 表の見出し行（No／チェック項目…）は大項目の帯にまとめて見せる
       const o = cb.readItem(p, it); const isToday = (o.memo || '').startsWith(today);
+      if (it.sec === 'title') { html += `<button class="secband${isToday ? ' chg' : ''}${S.sel ? ' dis' : ''}" data-sec="${i}"><span class="lb">大項目</span><span class="t">${esc(o.item)}</span><span class="ed">${S.sel ? '' : '✎'}</span>${o.memo ? `<span class="memo${isToday ? ' today' : ''}">${esc(o.memo)}</span>` : ''}</button>`; return; }
       const sec = o.no === '' && p.cols.no;
       html += `<button class="card${isToday ? ' chg' : ''}${S.sel && S.sel.has(i) ? ' sel' : ''}" data-i="${i}"${S.sel ? ` aria-pressed="${S.sel.has(i)}"` : ''}>${S.sel ? `<span class="ck" aria-hidden="true">${S.sel.has(i) ? '✓' : ''}</span>` : ''}<span class="n${sec ? ' sec' : ''}">${sec ? '見' : esc(o.no)}</span>${o.proc && (o.procTop || i === 0) ? `<span class="proc">${esc(o.proc)}</span>` : ''}<span class="it">${esc(o.item) || '<span style="color:var(--sub)">（空欄）</span>'}</span>${o.std ? `<span class="std">${esc(o.std)}</span>` : ''}${o.memo ? `<span class="memo${isToday ? ' today' : ''}">${esc(o.memo)}</span>` : ''}</button>`;
     });
     if (!p.items.length) html += `<p class="meta" style="text-align:center;padding:24px 0">まだ項目がありません。下のボタンから追加してください。</p>`;
-    html += `</div><button class="add" id="addEnd">＋ 最後に項目を追加</button>` + inlineTablesHtml(p) + `<div class="addrow"><button class="add" id="addFig">＋ 図・表を入れる<small>写真・図面に書き込み／自由な表</small></button><button class="add" id="addTbl">＋ 簡易表（セル）<small>列の幅はページに合わせる</small></button></div>`;
+    html += `</div><div class="addrow"><button class="add" id="addEnd">＋ 最後に項目を追加</button><button class="add" id="addSec">＋ 大項目を追加<small>例：操作スタンドSA（No.1から）</small></button></div>` + inlineTablesHtml(p) + `<div class="addrow"><button class="add" id="addFig">＋ 図・表を入れる<small>写真・図面に書き込み／自由な表</small></button><button class="add" id="addTbl">＋ 簡易表（セル）<small>列の幅はページに合わせる</small></button></div>`;
   } else if (S.mode === 'preview') html += renderPreview(p); else html += gridHtml(p);
   $('#main').innerHTML = html;
   if ($('#ckPage')) $('#ckPage').onclick = () => openAi(p); if ($('#exPage')) $('#exPage').onclick = () => openExport(p);
   for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => { S.mode = b.dataset.m; renderPage(); };
   if (S.mode === 'items') {
+    for (const c of document.querySelectorAll('.secband')) c.onclick = () => { if (!S.sel) editSection(p, +c.dataset.sec); };
     for (const c of document.querySelectorAll('.card')) c.onclick = () => { const i = +c.dataset.i; if (S.sel) { S.sel.has(i) ? S.sel.delete(i) : S.sel.add(i); const y = scrollY; renderPage(); scrollTo(0, y); return; } editItem(p, i); };
     if ($('#selOn')) $('#selOn').onclick = () => { S.sel = new Set(); S.selKey = key(p); renderPage(); };
     bindSel(p);
     if (S.flash != null) { const c = document.querySelector(`.card[data-i="${S.flash}"]`); S.flash = null; if (c) { c.classList.add('flash'); setTimeout(() => c.scrollIntoView({ block: 'center' }), 0); } }
-    $('#addEnd').onclick = () => addItem(p, p.items.length - 1); bindInlineTables(p);
+    $('#addEnd').onclick = () => addItem(p, p.items.length - 1); $('#addSec').onclick = () => addSectionDlg(p); bindInlineTables(p);
   } else if (S.mode === 'preview') bindPreview(); else { bindGrid(p); if (S.gridRow) { const th = document.querySelector(`.g th.rh[data-r="${S.gridRow}"]`); S.gridRow = null; if (th) setTimeout(() => { th.scrollIntoView({ block: 'start' }); th.closest('.gridwrap').scrollTop = Math.max(0, th.offsetTop - 40); }, 0); } }
 }
 
@@ -1713,16 +1785,44 @@ async function editItem(p, i) {
   if (changed) await run({ t: 'edit', key: key(p), i, d }, { kind: '変更' });
   const p2 = pageByKey(S.pageKey);
   if (r.v === 'del') { if (await ask('項目を削除', `「${(o.item || '').slice(0, 40)}」を削除します。行ごと消えて、下の項目が詰まります。`, '削除する', 'pri')) run({ t: 'del', key: key(p2), i }, { kind: '削除' }); }
-  if (r.v === 'up' || r.v === 'down') { const dd = r.v === 'up' ? -1 : 1; if (!S.cb.canMove(p2, i, dd)) { toast(i + dd < 0 || i + dd >= p2.items.length ? 'これ以上動かせません' : '複数行の項目は「表で編集」で動かしてください'); return; } run({ t: 'move', key: key(p2), i, d: dd }, { kind: '変更' }); }
+  if (r.v === 'up' || r.v === 'down') { const dd = r.v === 'up' ? -1 : 1; if (!S.cb.canMove(p2, i, dd)) { toast(i + dd < 0 || i + dd >= p2.items.length ? 'これ以上動かせません' : p2.items[i + dd].sec ? '大項目の見出しをまたいでは動かせません（「選んで移動」を使ってください）' : '複数行の項目は「表で編集」で動かしてください'); return; } run({ t: 'move', key: key(p2), i, d: dd }, { kind: '変更' }); }
   if (r.v === 'add') addItem(p2, i);
 }
 async function addItem(p, after) {
-  const base = after >= 0 ? { ...S.cb.readItem(p, p.items[after]), item: '', std: '', procTop: true } : { proc: '', item: '', std: '', procTop: true, work: p.cols.work && p.blank && p.blank[0] ? S.bk.val(p.sheet, p.blank[0], p.cols.work) : '' };
+  // 大項目の見出しの下に入れるときは、その下の普通の項目を元にする（作業欄の「初 / 繰」など）
+  const srcI = after >= 0 && p.items[after].sec ? p.items.findIndex((x, j) => j > after && !x.sec) : after;
+  const base = after >= 0 ? (srcI >= 0 ? { ...S.cb.readItem(p, p.items[srcI]), item: '', std: '', procTop: true } : { proc: '', item: '', std: '', procTop: true, work: '' }) : { proc: '', item: '', std: '', procTop: true, work: p.cols.work && p.blank && p.blank[0] ? S.bk.val(p.sheet, p.blank[0], p.cols.work) : '' };
   const r = await modal({ title: '項目を追加', body: itemFields(p, base), buttons: ['|', { label: 'やめる', value: null }, { label: '追加', value: 'ok', cls: 'pri' }] });
   if (r.v !== 'ok') return;
-  const d = r.data; if (after >= 0) { const o = S.cb.readItem(p, p.items[after]); if (d.proc === o.proc) delete d.proc; }
+  const d = r.data; if (after >= 0 && !p.items[after].sec) { const o = S.cb.readItem(p, p.items[after]); if (d.proc === o.proc) delete d.proc; }
   if (d.work === '') delete d.work;
   run({ t: 'add', key: key(p), i: after, d }, { kind: '追加' });
+}
+
+/* ---- 大項目（同じページの中の見出し付きのまとまり） ---- */
+async function addSectionDlg(p) {
+  const its = p.items; let opts = '';
+  its.forEach((it, i) => { if (it.sec) return; const o = S.cb.readItem(p, it); opts += `<option value="${i}">No.${esc(o.no || '-')}「${esc(short(o.item, 20))}」の下</option>`; });
+  const lastNorm = (() => { for (let i = its.length - 1; i >= 0; i--) if (!its[i].sec) return i; return -1; })();
+  const body = fld('大項目の名前', 'title', '', false).replace('<input', '<input placeholder="例：操作スタンドＳＡ"')
+    + `<label class="f" for="f_pos">入れる場所</label><select id="f_pos">${opts.replace(` value="${lastNorm}"`, ` value="${lastNorm}" selected`) || '<option value="-1">表の先頭</option>'}</select>`
+    + `<p class="meta" style="margin:6px 0 10px">ふつうは最初に選ばれている「最後の項目の下」のままでOKです。途中に入れると、その下の項目は新しい大項目に入り、No.1から振り直します。</p>`
+    + fld('最初のチェック項目', 'item', '') + (p.cols.std ? fld('基準値／測定具', 'std', '') : '')
+    + `<p class="meta">見出しと「No／チェック項目…」の行は、このページの書式をまねて作ります。項目はあとから「＋下に追加」で増やせます。</p>`;
+  const r = await modal({ title: '大項目を追加', body, buttons: ['|', { label: 'やめる', value: null }, { label: '追加', value: 'ok', cls: 'pri', check: () => { if (!$('#f_title').value.trim()) { $('#f_title').focus(); toast('大項目の名前を入れてください'); return false; } return true; } }] });
+  if (r.v !== 'ok') return;
+  const pos = +$('#f_pos').value; const d = r.data;
+  await run({ t: 'addSec', key: key(p), i: pos, title: d.title.trim(), items: [{ item: d.item || '', std: d.std || '' }] }, { kind: '大項目追加' });
+}
+async function editSection(p, i) {
+  const o = S.cb.readItem(p, p.items[i]);
+  const r = await modal({ title: '大項目', body: fld('大項目の名前', 'title', o.item, false) + '<p class="meta">「見出しを消す」と、見出しと「No／チェック項目…」の行だけを消します。中の項目は残り、上の項目の続きの番号になります。</p>', buttons: [{ label: '見出しを消す', value: 'del', cls: 'danger' }, '|', { label: '＋最初に項目を追加', value: 'add' }, { label: '保存', value: 'save', cls: 'pri' }] });
+  if (!r.v) return;
+  const t = (r.data.title || '').trim();
+  if (t && t !== o.item) await run({ t: 'edit', key: key(p), i, d: { item: t } }, { kind: '大項目名変更' });
+  const p2 = pageByKey(S.pageKey);
+  if (r.v === 'del') { if (await ask('見出しを消す', `大項目「${short(o.item, 30)}」の見出しを消します。中の項目は残ります。`, '消す', 'danger')) await run({ t: 'delSec', key: key(p2), i }, { kind: '大項目削除' }); }
+  if (r.v === 'add') { const h = p2.items[i + 1] && p2.items[i + 1].sec === 'hdr' ? i + 1 : i; addItem(p2, h); }
 }
 
 /* ---- 表編集 ---- */
@@ -1861,7 +1961,7 @@ function aiPages(scope) {
 }
 function aiTargets(scope) {
   const cb = S.cb; const t = [];
-  aiPages(scope).forEach(p => p.items.forEach((it, i) => { const o = cb.readItem(p, it); if (!(o.item || '').trim() || /^no\.?$/i.test(String(o.no).trim()) || /^チェック項目$/.test(o.item.trim())) return; t.push({ id: t.length + 1 + '', key: key(p), i, page: cb.title(p), label: label(p), no: o.no, item: o.item || '', std: o.std || '' }); }));
+  aiPages(scope).forEach(p => p.items.forEach((it, i) => { if (it.sec) return; const o = cb.readItem(p, it); if (!(o.item || '').trim() || /^no\.?$/i.test(String(o.no).trim()) || /^チェック項目$/.test(o.item.trim())) return; t.push({ id: t.length + 1 + '', key: key(p), i, page: cb.title(p), label: label(p), no: o.no, item: o.item || '', std: o.std || '' }); }));
   return t;
 }
 const sigOf = tg => tg.map(t => t.key + '|' + t.i + '|' + t.item + '|' + t.std).join('\n');
@@ -2718,12 +2818,12 @@ const kid1 = (el, n) => { for (let x = el.firstChild; x; x = x.nextSibling) if (
 /* ---- 項目の選択 ---- */
 function selBar(p) {
   const n = S.sel ? S.sel.size : 0;
-  return `<div class="selbar" id="selBar"><span class="cnt"><b>${n}</b> 件を選択中</span><button class="sm" id="selAll">${n === p.items.length ? '全部外す' : '全部選ぶ'}</button><button class="sm" id="selMove"${n ? '' : ' disabled'}>移動</button><button class="sm" id="selCopy"${n ? '' : ' disabled'}>コピー</button><button class="sm danger" id="selDel"${n ? '' : ' disabled'}>削除</button><button class="sm" id="selX">終わる</button></div>`;
+  return `<div class="selbar" id="selBar"><span class="cnt"><b>${n}</b> 件を選択中</span><button class="sm" id="selAll">${n && n === p.items.filter(x => !x.sec).length ? '全部外す' : '全部選ぶ'}</button><button class="sm" id="selMove"${n ? '' : ' disabled'}>移動</button><button class="sm" id="selCopy"${n ? '' : ' disabled'}>コピー</button><button class="sm danger" id="selDel"${n ? '' : ' disabled'}>削除</button><button class="sm" id="selX">終わる</button></div>`;
 }
 function bindSel(p) {
   if (!$('#selBar')) return;
   $('#selX').onclick = () => { S.sel = null; renderPage(); };
-  $('#selAll').onclick = () => { S.sel = S.sel.size === p.items.length ? new Set() : new Set(p.items.map((_, i) => i)); renderPage(); };
+  $('#selAll').onclick = () => { const all = p.items.map((x, i) => x.sec ? -1 : i).filter(i => i >= 0); S.sel = S.sel.size === all.length ? new Set() : new Set(all); renderPage(); };
   $('#selMove').onclick = () => xferDialog(p, 'move');
   $('#selCopy').onclick = () => xferDialog(p, 'copy');
   $('#selDel').onclick = async () => { const n = S.sel.size; if (!(await ask('まとめて削除', `選んだ ${n} 件の項目を削除します。下の項目が詰まります。`, '削除する', 'danger'))) return; const idx = [...S.sel]; S.sel = null; await run({ t: 'dels', key: key(p), idx }, { kind: '削除' }); toast(n + '件を削除しました'); };
@@ -2736,7 +2836,7 @@ function pageOptions(sel) {
 }
 function posOptions(p) {
   const cb = S.cb; let h = '<option value="-1">いちばん上</option>';
-  p.items.forEach((it, i) => { const o = cb.readItem(p, it); h += `<option value="${i}"${i === p.items.length - 1 ? ' selected' : ''}>No.${esc(o.no || '-')}「${esc(short(o.item, 22))}」の下</option>`; });
+  p.items.forEach((it, i) => { if (it.sec) return; const o = cb.readItem(p, it); h += `<option value="${i}"${i === p.items.length - 1 ? ' selected' : ''}>No.${esc(o.no || '-')}「${esc(short(o.item, 22))}」の下</option>`; });
   return h;
 }
 async function xferDialog(p, mode) {
@@ -3050,7 +3150,7 @@ function origPageOf(p) {
 }
 function itemsOf(cb, p) {
   if (!p || !p.cols) return [];
-  return p.items.map(it => { const o = cb.readItem(p, it); return { no: o.no, item: o.item || '', std: o.std || '', proc: o.procTop ? (o.proc || '') : '', work: o.work || '', rr: { r1: it.r1, r2: it.r2 } }; }).filter(o => (o.item + o.std).trim());
+  return p.items.filter(it => it.sec !== 'hdr').map(it => { const o = cb.readItem(p, it); return { no: o.no, item: o.item || '', std: o.std || '', proc: o.procTop ? (o.proc || '') : '', work: o.work || '', rr: { r1: it.r1, r2: it.r2 } }; }).filter(o => (o.item + o.std).trim());
 }
 // 項目の並びを比べて、同じ／変更／追加／削除 に分ける
 function diffItems(A, B) {
@@ -3454,7 +3554,7 @@ function exData() {
   const X = S.ex, cb = S.cb; const dc = cb.docCell(); const pages = []; const files = []; let fn = 0;
   for (const p of exPages()) {
     const pg = { no: cb.pageNo(p) || '', label: label(p), title: cb.title(p).trim(), group: (p.toc || '').replace(/目次/, ''), items: [], tables: [], figures: [] };
-    if (p.cols) for (const it of p.items) { const o = cb.readItem(p, it); if (!((o.item || '') + (o.std || '')).trim() || /^no\.?$/i.test(String(o.no).trim())) continue; const x = { no: o.no || '', item: o.item || '' }; if (X.proc && p.cols.proc) x.proc = o.proc || ''; if (X.std) x.std = o.std || ''; if (X.work && p.cols.work) x.work = o.work || ''; if (X.memo) x.memo = o.memo || ''; pg.items.push(x); }
+    if (p.cols) for (const it of p.items) { if (it.sec === 'hdr') continue; const o = cb.readItem(p, it); if (!((o.item || '') + (o.std || '')).trim() || /^no\.?$/i.test(String(o.no).trim())) continue; const x = { no: o.no || '', item: (it.sec === 'title' ? '【大項目】' : '') + (o.item || '') }; if (X.proc && p.cols.proc) x.proc = o.proc || ''; if (X.std) x.std = o.std || ''; if (X.work && p.cols.work) x.work = o.work || ''; if (X.memo) x.memo = o.memo || ''; pg.items.push(x); }
     for (const t of p.tables || []) {
       if (t.kind === 'tbl' && X.tbl) pg.tables.push(exTable(p, t));
       if (t.kind === 'fig' && X.fig) { const { pic, meta } = figThumb(p, t); if (!pic) continue; fn++; const ext = /\.png$/i.test(pic.media) ? 'png' : 'jpg'; const name = `図${fn}_${(meta.title || pg.title).replace(/[\\/:*?"<>|\s]/g, '_').slice(0, 24)}.${ext}`; pg.figures.push({ title: meta.title || '', kind: meta.kind === 'table' ? '表' : '図', file: name }); if (meta.kind === 'table' && meta.table) pg.tables.push({ title: meta.title || '表', headers: meta.table.rows[0].map(c => c.v || ''), rows: meta.table.rows.slice(1).map(r => r.map(c => c.hide ? '' : c.v || '')), fromFigure: true }); files.push({ name, media: pic.media }); }
@@ -3524,7 +3624,7 @@ function renderExport() {
 }
 
 /* ---------- 保存 ---------- */
-const KIND = { '図追加': '図追加', '図変更': '図変更', '図削除': '図削除', '簡易表追加': '簡易表追加', '簡易表削除': '簡易表削除', '移動': 'チェック項目移動', 'ページ順番変更': 'ページ順番変更', '文言修正': '文言修正', '追加': 'チェック項目追加', '変更': 'チェック項目変更', '削除': 'チェック項目削除', 'ページ追加': 'ページ追加', 'ページ削除': 'ページ削除', 'ページ名変更': 'ページ名変更' };
+const KIND = { '図追加': '図追加', '図変更': '図変更', '図削除': '図削除', '簡易表追加': '簡易表追加', '簡易表削除': '簡易表削除', '移動': 'チェック項目移動', 'ページ順番変更': 'ページ順番変更', '文言修正': '文言修正', '追加': 'チェック項目追加', '変更': 'チェック項目変更', '削除': 'チェック項目削除', 'ページ追加': 'ページ追加', 'ページ削除': 'ページ削除', 'ページ名変更': 'ページ名変更', '大項目追加': '大項目追加', '大項目削除': '大項目削除', '大項目名変更': '大項目名変更' };
 function revEntries() {
   const m = new Map();
   for (const o of S.ops) {
@@ -3600,7 +3700,7 @@ function findHits() {
   const F = S.find; const q = F.q; if (!q.trim()) return [];
   const re = new RegExp(reEsc(q), 'gi'); const doRep = F.rep !== '' || F.erase; const out = [];
   for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => {
-    const o = S.cb.readItem(p, it);
+    if (it.sec === 'hdr') return; const o = S.cb.readItem(p, it);
     for (const f of ['item', 'std', 'proc', 'work']) {
       if (!F.fields[f] || !p.cols[f]) continue; if (f === 'proc' && !o.procTop) continue; // 工程はまとまりの先頭だけ（同じ工程名を何度も直さない）
       const v = String(o[f] || ''); re.lastIndex = 0; if (!re.test(v)) continue;
@@ -3664,7 +3764,7 @@ async function findApply(list) {
 /* ---- 保存前チェック（最後の関所） ---- */
 function preSaveIssues() {
   const out = [];
-  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => { const o = S.cb.readItem(p, it); for (const f of ['item', 'std']) if (String(o[f] || '').includes(BL)) out.push({ lv: 'hi', kind: '□□ が残っている', p, i, no: o.no, f, text: o[f] }); });
+  for (const p of S.cb.pages.filter(okPage)) p.items.forEach((it, i) => { if (it.sec) return; const o = S.cb.readItem(p, it); for (const f of ['item', 'std']) if (String(o[f] || '').includes(BL)) out.push({ lv: 'hi', kind: '□□ が残っている', p, i, no: o.no, f, text: o[f] }); });
   if (origReady()) for (const c of changedPages()) if (c.p && c.p.cols) for (const x of c.rows) {
     if (x.t !== 'chg') continue; const fs = ['item', 'std'].filter(f => toks(x.a[f]) !== toks(x.b[f])); if (!fs.length) continue;
     out.push({ lv: 'md', kind: '数字・単位が変わった', p: c.p, i: itemIndexAt(c.p, x.br), no: x.b.no, f: fs[0], a: x.a[fs[0]], b: x.b[fs[0]] });
