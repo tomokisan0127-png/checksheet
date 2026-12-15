@@ -21,6 +21,7 @@ function apply0(op, replay) {
     case 'delSec': res = cb.deleteSection(p, op.i); break;
     case 'move': cb.moveItem(p, op.i, op.d); break;
     case 'title': cb.setTitle(p, op.v); break;
+    case 'tocFix': cb.fixToc(p, op.r); break;
     case 'addPage': res = cb.addPage(p, op.v, op.mode, op.pos ? pageByKey(op.pos) : null); break;
     case 'addTable': res = cb.createTablePage(p, pageByKey(op.pos), op.v, op.headers, op.rows); break;
     case 'delPage': cb.deletePage(p); break;

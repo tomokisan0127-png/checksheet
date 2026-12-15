@@ -791,8 +791,43 @@ class CheckBook {
   }
   setTitle(p, t) {
     const old = this.title(p);
-    if (p.toc) { const e = this.tocEntries(p.toc).find(x => x.title === old); if (e) this.b.set(this.b.sheet(p.toc), e.r, 1, t, { keepNum: false }); }
+    // 目次の行は「同じ名前」→「空白・全角半角の違いだけの名前」の順で探す（見つからないと VLOOKUP が #N/A になる）
+    if (p.toc) { const es = this.tocEntries(p.toc); const e = es.find(x => x.title === old) || es.find(x => norm(x.title) === norm(old)); if (e) this.b.set(this.b.sheet(p.toc), e.r, 1, t, { keepNum: false }); }
     if (p.title) this.b.set(p.sheet, p.title.r, p.title.c, t, { keepNum: false });
+  }
+
+  // 目次に名前がなく、ページ番号（VLOOKUP）が #N/A になるページ。直し方の案（sug：目次の行）も付ける
+  tocMisses() {
+    const out = []; const by = new Map();
+    for (const p of this.pages) { if (!p.toc || !p.pnFormula || !p.title || p.sheet.hidden || p.example || !this.b.sheet(p.toc)) continue; if (!by.has(p.toc)) by.set(p.toc, []); by.get(p.toc).push(p); }
+    for (const [toc, ps] of by) {
+      const ents = this.tocEntries(toc).filter(e => e.no != null);
+      const miss = ps.filter(p => !ents.some(e => e.title === this.title(p))); if (!miss.length) continue;
+      const used = new Set(ps.map(p => this.title(p)));
+      const orphan = ents.filter(e => !used.has(e.title)); const left = new Set(orphan);
+      const pick = (p, f) => { const e = orphan.find(x => left.has(x) && f(x, norm(this.title(p)), norm(x.title))); if (e) left.delete(e); return e || null; };
+      const sug = new Map();
+      for (const p of miss) { const e = pick(p, (x, a, b) => a === b); if (e) sug.set(p, e); }
+      for (const p of miss) if (!sug.has(p)) { const e = pick(p, (x, a, b) => b.length >= 3 && (a.includes(b) || b.includes(a))); if (e) sug.set(p, e); }
+      const rest = miss.filter(p => !sug.has(p)); const restE = orphan.filter(e => left.has(e));
+      if (rest.length && rest.length === restE.length) rest.forEach((p, i) => sug.set(p, restE[i])); // 残りが同じ数なら並び順で組み合わせる
+      for (const p of miss) out.push({ p, toc, sug: sug.get(p) || null, orphan });
+    }
+    return out;
+  }
+  // 目次の行（r）の名前をページ名に合わせる。r が無いときは、前のページの次に目次の行を足す
+  fixToc(p, r) {
+    const b = this.b, tsh = b.sheet(p.toc); if (!tsh) throw new Error('目次が見つかりません'); const t = this.title(p);
+    if (r) b.set(tsh, r, 1, t, { keepNum: false });
+    else {
+      const ents = this.tocEntries(p.toc); let prev = null;
+      for (const q of this.pages) { if (q === p) break; if (q.toc !== p.toc || q.sheet.hidden || q.example) continue; const e = ents.find(x => x.title === this.title(q)); if (e) prev = e; }
+      const at = prev ? prev.r + 1 : (ents.length ? ents[0].r : 2);
+      b.shiftRows(tsh, at, 1, prev ? prev.r : (ents.length ? ents[0].r : null));
+      b.set(tsh, at, 1, t, { keepNum: false }); b.set(tsh, at, 2, prev && prev.no ? prev.no + 1 : 1);
+      this._renumberToc(p.toc);
+    }
+    this.analyze(); this.recountTotals();
   }
 
   /* ---- 項目操作 ---- */
