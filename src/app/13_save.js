@@ -5,6 +5,7 @@ function revEntries() {
   for (const o of S.ops) {
     if (o.t === 'ai') { for (const x of o.edits) { const t = x.title; if (!m.has(t)) m.set(t, { proc: t, page: x.label || '', kinds: new Set() }); m.get(t).kinds.add(KIND[x.kind || '文言修正'] || '文言修正'); } continue; }
     if (o.t === 'xfer') { const i = o.info || {}; const put = (t, pg, k) => { if (!t) return; if (!m.has(t)) m.set(t, { proc: t, page: pg || '', kinds: new Set() }); m.get(t).kinds.add(k); }; if (o.mode === 'move') { put(i.srcTitle, i.srcLabel, 'チェック項目移動'); put(i.dstTitle, i.dstLabel, 'チェック項目移動'); } else put(i.dstTitle, i.dstLabel, 'チェック項目追加'); continue; }
+    if (o.t === 'renum') { const t = 'ページ番号'; if (!m.has(t)) m.set(t, { proc: t, page: '', kinds: new Set(), fixed: true }); m.get(t).kinds.add('ページ番号修正'); continue; }
     if (o.t === 'order') { const t = 'ページの順番'; if (!m.has(t)) m.set(t, { proc: t, page: '', kinds: new Set(), fixed: true }); m.get(t).kinds.add('ページ順番変更'); continue; }
     const i = o.info || {}; if (i.example) continue;
     const t = i.title || o.sheet || '';

@@ -27,8 +27,8 @@ function renderHome() {
   const q = S.q.trim().toLowerCase();
   const dc = cb.docCell();
   let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button id="findBtn">検索・置換</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
-  const tm = cb.tocMisses();
-  if (tm.length) html += `<div class="box" style="padding:10px 12px;margin:8px 0;border-color:var(--hi,#c62828)"><b style="font-size:15px">ページ番号が「#N/A」になるページがあります（${tm.length}件）</b><p class="meta" style="margin:4px 0 6px">ページ名が目次に無いため、Excelでページ番号を出せません：${tm.map(m => '「' + esc(short(cb.title(m.p), 24)) + '」').join('、')}</p><button class="pri sm" id="tocFix">目次を合わせて直す</button></div>`;
+  const ni = numberIssues();
+  if (ni.length) html += `<div class="box" style="padding:10px 12px;margin:8px 0;border-color:var(--hi,#c62828)"><b style="font-size:15px">ページ番号がずれています</b><p class="meta" style="margin:4px 0 6px">${ni.map(g => esc(g.name) + '：' + esc(g.sum)).join('<br>')}</p><button class="pri sm" id="renumBtn">ページ番号を振り直す</button></div>`;
   for (const g of order) {
     const ps = groups[g].filter(p => !q || (cb.title(p) + ' ' + p.sheet.name).toLowerCase().includes(q)); if (!ps.length) continue;
     const gc = ps.find(p => p.cover && isNumbered(p)); const canOrd = !q && gc && groupUnits(gc.cover).length >= 2;
@@ -36,7 +36,7 @@ function renderHome() {
   }
   $('#main').innerHTML = html;
   $('#addPg').onclick = () => addPageDialog();
-  if ($('#tocFix')) $('#tocFix').onclick = () => tocFixDlg();
+  if ($('#renumBtn')) $('#renumBtn').onclick = () => renumDlg();
   $('#aiBtn').onclick = () => openAi(null);
   $('#q').oninput = e => { S.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   for (const b of document.querySelectorAll('.ordbtn')) b.onclick = () => openOrder(b.dataset.cover);
@@ -252,27 +252,35 @@ const UNIT_EQ = [[/^(ミリ|ﾐﾘ)$/, 'mm'], [/^(センチ)$/, 'cm'], [/^(ヶ�
 const toks = s => { const t = String(s || '').normalize('NFKC').replace(/[〇一二三四五六七八九十百千]+(?=\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|箇|段|列|組|式|対|台|セット))/g, kanNum);
   return (t.match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*(?:\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|段|列|組|式|対|台|セット|ミリ|センチ|キロ|度|秒|分|時間))?/g) || [])
     .map(x => { const m = /^(.*?\d[A-Za-z0-9.\-\/φ×°~～]*)\s*(\D*)$/.exec(x); if (!m || !m[2]) return x; let u = m[2]; for (const [re, v] of UNIT_EQ) if (re.test(u)) u = v; return m[1] + u; }).sort().join('|'); };
-/* ---- 目次とページ名のずれ（ページ番号が #N/A）を直す ---- */
-async function tocFixDlg() {
-  const cb = S.cb; const ms = cb.tocMisses(); if (!ms.length) { toast('直すところはありません'); return; }
-  let body = '<p class="meta">ページ番号は、目次の中からページ名を探して出しています。名前が1文字でも違うと「#N/A」になります。目次のどの行をこのページにするか選んでください。</p>';
-  ms.forEach((m, k) => {
-    const o = m.orphan.map(e => `<option value="${e.r}"${m.sug && m.sug.r === e.r ? ' selected' : ''}>目次 ${e.no}番「${esc(short(e.title, 22))}」の名前を変える</option>`).join('');
-    body += `<div class="box" style="padding:8px 12px;margin:8px 0"><b>${esc(cb.title(m.p))}</b><br><small class="meta">シート：${esc(m.p.sheet.name.trim())}</small><select id="tf${k}" name="tf${k}" style="margin-top:6px">${o}<option value="add"${!m.sug ? ' selected' : ''}>目次に新しく行を足す（前のページの次）</option><option value="">直さない</option></select></div>`;
+/* ---- ページ番号の振り直し ---- */
+const groupName = cover => { const p = S.cb.pages.find(x => x.cover === cover && x.toc); const t = p ? p.toc.replace(/目次/, '').trim() : ''; return (t || cover.split('!')[0].replace(/表紙|【|】/g, '').trim() || 'チェックシート') + ' チェックシート'; };
+function numberIssues() {
+  const cb = S.cb; const out = [];
+  for (const c of cb.numberGroups()) {
+    const P = cb.numberPlan(c, new Set(cb.numberPlan(c).orphan.map(e => e.r))); if (!P.changes.length) continue;
+    const n = k => P.changes.filter(x => x.kind === k).length; const sum = [];
+    const na = P.seq.filter(x => x.p && !/^\d+$/.test(String(cb.pageNo(x.p) || ''))).length;
+    if (na) sum.push(`番号が出ないページ ${na}`); if (n('tocDel')) sum.push(`抜けている番号 ${n('tocDel')}`); if (n('no') - na > 0) sum.push(`番号が変わるページ ${n('no') - na}`); if (n('total')) sum.push('総ページ数');
+    out.push({ cover: c, name: groupName(c), sum: (sum.length ? sum : ['目次の名前']).join('・'), P });
+  }
+  return out;
+}
+async function renumDlg() {
+  const cb = S.cb; const gs = numberIssues(); if (!gs.length) { toast('ページ番号はそろっています'); return; }
+  let body = '<p class="meta">シートのタブの順番どおりに、1 から番号を振り直します。目次・各ページの番号・総ページ数（「/22」）もそろえます。</p>';
+  gs.forEach((g, gi) => {
+    const P = g.P; body += `<h4 style="margin:12px 0 4px">${esc(g.name)}（${P.n}ページになります）</h4>`;
+    if (P.orphan.length) body += `<p class="meta" style="margin:4px 0">どのページにも無い目次の行です。番号が抜ける原因なので、ふつうは消します（残すと、その番号は空いたままです）。</p>` + P.orphan.map(e => `<label class="opt"><input type="checkbox" name="d${gi}_${e.r}" checked> <span>目次 ${e.no}番「${esc(short(e.title, 30))}」を消す</span></label>`).join('');
+    const rows = P.changes.filter(x => x.kind === 'no' || x.kind === 'tocName' || x.kind === 'tocAdd');
+    if (rows.length) body += '<div class="box" style="padding:6px 12px">' + rows.map(x => x.kind === 'no' ? `<p style="margin:3px 0">${esc(short(cb.title(x.p), 26))}　<small class="meta">${esc(String(x.from == null ? '–' : x.from))} → </small><b>${x.to}</b></p>` : x.kind === 'tocName' ? `<p style="margin:3px 0"><small class="meta">目次の名前「${esc(short(x.from, 18))}」→「${esc(short(x.to, 18))}」</small></p>` : `<p style="margin:3px 0"><small class="meta">目次に「${esc(short(cb.title(x.p), 24))}」を足す</small></p>`).join('') + '</div>';
   });
-  body += '<p class="meta">「名前を変える」は、目次の名前をこのページの名前に書き換えます。ページの順番は変わりません。</p>';
-  const r = await modal({ title: 'ページ番号を直す', body, buttons: ['|', { label: 'やめる', value: null }, { label: '直す', value: 'ok', cls: 'pri' }] });
-  if (r.v !== 'ok') return; const vals = ms.map((m, k) => r.data['tf' + k]);
-  const ren = [], add = [];
-  ms.forEach((m, k) => { const v = vals[k]; if (v === 'add') add.push(m); else if (v) ren.push({ m, r: +v }); });
-  if (new Set(ren.map(x => x.r)).size !== ren.length) { toast('同じ目次の行を2つのページに選んでいます'); return; }
-  if (!ren.length && !add.length) return;
+  body += '<p class="meta">順番を変えたいときは、先に「⇅ 並べ替え」で並べてから振り直してください。</p>';
+  const r = await modal({ title: 'ページ番号を振り直す', body, buttons: ['|', { label: 'やめる', value: null }, { label: '振り直す', value: 'ok', cls: 'pri' }] });
+  if (r.v !== 'ok') return;
   busy(true); await tick();
   try {
-    const one = (p, rr) => { const op = { t: 'tocFix', key: key(p), r: rr, info: { kind: 'ページ番号修正', title: cb.title(p), label: '', toc: p.toc } }; apply(op, false); S.ops.push(op); };
-    for (const x of ren) one(x.m.p, x.r); // 先に名前の書き換え（行がずれない）
-    for (const m of add) { const p = S.cb.pages.find(q => q.sheet === m.p.sheet && q.start === m.p.start) || m.p; one(p, null); }
-    toast((ren.length + add.length) + 'ページのページ番号を直しました');
+    gs.forEach((g, gi) => { const drop = g.P.orphan.filter(e => r.data[`d${gi}_${e.r}`]).map(e => e.r); const op = { t: 'renum', cover: g.cover, drop, info: { kind: 'ページ番号修正', title: 'ページ番号', label: '' } }; apply(op, false); S.ops.push(op); });
+    toast('ページ番号を振り直しました');
   } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
   persistOps(); busy(false); render();
 }

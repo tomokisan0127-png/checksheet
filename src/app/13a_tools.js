@@ -80,7 +80,7 @@ function preSaveIssues() {
     if (x.t !== 'chg') continue; const fs = ['item', 'std'].filter(f => toks(x.a[f]) !== toks(x.b[f])); if (!fs.length) continue;
     out.push({ lv: 'md', kind: '数字・単位が変わった', p: c.p, i: itemIndexAt(c.p, x.br), no: x.b.no, f: fs[0], a: x.a[fs[0]], b: x.b[fs[0]] });
   }
-  for (const m of S.cb.tocMisses()) out.push({ lv: 'hi', kind: 'ページ番号が #N/A（目次に名前がない）', p: m.p, i: null, no: '', text: `目次「${m.toc}」に「${S.cb.title(m.p)}」がありません。一覧画面の「直す」で目次を合わせられます` });
+  for (const g of numberIssues()) out.push({ lv: 'hi', kind: 'ページ番号がずれている', p: (g.P.seq.find(x => x.p) || {}).p, i: null, no: '', text: `${g.name}：${g.sum}。一覧画面の「ページ番号を振り直す」で直せます` });
   // 同じ目次の中でページ番号が重なっていないか
   const seen = new Map();
   for (const p of S.cb.pages) { if (p.sheet.hidden || p.example || !p.pn) continue; const no = S.cb.pageNo(p); if (!no) continue; const lb = label(p); if (seen.has(lb)) out.push({ lv: 'md', kind: 'ページ番号が重なっている', p, i: null, no: '', text: `${lb}（「${S.cb.title(seen.get(lb))}」と同じ番号）` }); else seen.set(lb, p); }

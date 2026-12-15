@@ -35,6 +35,9 @@ function apply0(op, replay) {
     case 'cell': { const sh = b.sheet(op.sheet); b.set(sh, op.r, op.c, op.v, { keepNum: true }); if (sh.memoCol && op.memo) b.set(sh, op.r, sh.memoCol, today + ' 変更', { keepNum: false }); cb.analyze(); break; }
     case 'row': { const sh = b.sheet(op.sheet); if (op.n > 0) b.shiftRows(sh, op.at, 1, op.tpl); else b.shiftRows(sh, op.at, -1); cb.analyze(); break; }
   }
+  // ページの増減・並べ替え・名前変更のあとは、タブの順番どおりにページ番号・目次・総ページ数をそろえる（目次から行は消さない）
+  if (['addPage', 'addTable', 'delPage', 'order', 'title', 'tocFix'].includes(op.t)) { const k = res ? key(res) : null; cb.syncAllNumbers(); if (k) res = pageByKey(k) || res; }
+  if (op.t === 'renum') cb.syncNumbers(op.cover, new Set(op.drop || []));
   if (!replay) { op.after = res ? key(res) : null; }
   return res;
 }

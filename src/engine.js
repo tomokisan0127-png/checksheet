@@ -830,6 +830,69 @@ class CheckBook {
     this.analyze(); this.recountTotals();
   }
 
+  /* ---- ページ番号の振り直し（シートのタブの順番が正。目次・番号・総ページ数をそれに合わせる） ---- */
+  numberGroups() { return [...new Set(this.pages.filter(p => p.cover && !p.example && p.pn).map(p => p.cover))]; }
+  // cover のまとまりの「あるべき姿」。drop: 目次から消す行（ページの無い目次の行）の行番号の Set。省略時は消さない
+  numberPlan(cover, drop) {
+    const b = this.b; const toc = this.tocOf[cover]; const tsh = toc ? b.sheet(toc) : null;
+    const ents = tsh ? this.tocEntries(toc).filter(e => e.no != null) : [];
+    const used = new Set(); const take = f => { const e = ents.find(x => !used.has(x) && f(x)); if (e) used.add(e); return e || null; };
+    // ページ：表紙のシートを先頭に、あとはタブの順番（＝this.pages の順番）
+    let ps = this.pages.filter(p => p.cover === cover && !p.example && p.pn && !p.lead);
+    ps = [...ps.filter(p => this.isCover(p.sheet)), ...ps.filter(p => !this.isCover(p.sheet))];
+    const ent = new Map();
+    if (tsh) {
+      for (const p of ps) { const t = this.title(p); const e = take(x => x.title === t); if (e) ent.set(p, e); }
+      for (const p of ps) if (!ent.has(p) && p.pnFormula) { const t = norm(this.title(p)); const e = take(x => norm(x.title) === t); if (e) ent.set(p, e); }
+      // 名前を変えたページ：古い名前が今の名前に含まれている（またはその逆）目次の行を使う（例：WEBカメラSA → WEBカメラSA/エアブローピアスSA）
+      const named = new Set(ps.map(p => this.title(p)));
+      for (const p of ps) if (!ent.has(p) && p.pnFormula) { const t = norm(this.title(p)); const e = take(x => !named.has(x.title) && norm(x.title).length >= 3 && (t.includes(norm(x.title)) || norm(x.title).includes(t))); if (e) ent.set(p, e); }
+      for (const p of ps) if (!ent.has(p) && !p.pnFormula) { const v = +b.val(p.sheet, p.pn.r, p.pn.c); const e = v ? take(x => x.no === v) : null; if (e) ent.set(p, e); }
+      ps = ps.filter(p => !p.sheet.hidden || ent.has(p)); // 非表示のシートは目次にあるときだけ数える
+    } else ps = ps.filter(p => !p.sheet.hidden);
+    const orphan = ents.filter(e => !used.has(e));
+    const dropSet = drop || new Set(); const keep = orphan.filter(e => !dropSet.has(e.r));
+    // 残す目次の行は、元の番号の位置に置く（元の番号より小さいページの後ろ）
+    const seq = ps.map(p => ({ p, e: ent.get(p) || null }));
+    for (const o of keep.sort((x, y) => x.no - y.no)) { let at = 0; seq.forEach((x, i) => { const n = x.e ? x.e.no : null; if (n != null && n < o.no) at = i + 1; }); seq.splice(at, 0, { p: null, e: o }); }
+    const changes = [];
+    seq.forEach((x, i) => {
+      const want = i + 1;
+      if (x.p) {
+        const now = this.pageNo(x.p); const t = this.title(x.p);
+        if (+now !== want) changes.push({ kind: 'no', p: x.p, from: now, to: want });
+        if (tsh && x.p.pnFormula && !x.e) changes.push({ kind: 'tocAdd', p: x.p, to: want });
+        else if (tsh && x.p.pnFormula && x.e && x.e.title !== t) changes.push({ kind: 'tocName', p: x.p, from: x.e.title, to: t });
+      } else if (x.e.no !== want) changes.push({ kind: 'tocNo', e: x.e, from: x.e.no, to: want });
+    });
+    for (const o of orphan) if (dropSet.has(o.r)) changes.push({ kind: 'tocDel', e: o });
+    const tot = this._src(cover); const nowT = tot ? (b.val(tot.sh, tot.r, tot.c) || '').replace(/^\/\s*/, '') : '';
+    if (tot && String(seq.length) !== nowT) changes.push({ kind: 'total', from: nowT, to: seq.length });
+    return { cover, toc, seq, orphan, changes, n: seq.length };
+  }
+  syncNumbers(cover, drop) {
+    const b = this.b; const P = this.numberPlan(cover, drop); const tsh = P.toc ? b.sheet(P.toc) : null;
+    if (tsh) {
+      const rows = this.tocEntries(P.toc).filter(e => e.no != null).map(e => e.r).sort((x, y) => x - y);
+      let maxC = 2; for (const r of rows) { const row = b.rows(tsh).get(r); if (row) for (const c of kids(row, 'c')) maxC = Math.max(maxC, pRef(c.getAttribute('r')).c); }
+      const rowVals = r => { const o = {}; for (let c = 1; c <= maxC; c++) if (c !== 2) { const inf = b.info(tsh, r, c); if (!inf.f) o[c] = inf.raw; } return o; };
+      const vals = P.seq.map(x => { const o = x.e ? rowVals(x.e.r) : { 1: '' }; if (x.p && x.p.pnFormula) o[1] = this.title(x.p); else if (x.p && !x.e) o[1] = this.title(x.p); return o; });
+      const N = vals.length;
+      if (rows.length > N) { for (const r of rows.slice(N).sort((x, y) => y - x)) b.shiftRows(tsh, r, -1); rows.length = N; }
+      while (rows.length < N) { const last = rows.length ? rows[rows.length - 1] : 1; b.shiftRows(tsh, last + 1, 1, rows.length ? last : null); rows.push(last + 1); }
+      rows.forEach((r, i) => {
+        const o = vals[i];
+        for (let c = 1; c <= maxC; c++) { if (c === 2) continue; const inf = b.info(tsh, r, c); if (inf.f) continue; const v = o[c] === undefined ? '' : o[c]; if (String(inf.raw) !== String(v)) b.set(tsh, r, c, v === '' ? '' : (typeof v === 'number' ? v : String(v)), { keepNum: true }); }
+        if (+b.val(tsh, r, 2) !== i + 1) b.set(tsh, r, 2, i + 1);
+      });
+    }
+    // 直接書かれたページ番号
+    P.seq.forEach((x, i) => { const p = x.p; if (p && p.pn && !p.pnFormula && +b.val(p.sheet, p.pn.r, p.pn.c) !== i + 1) b.set(p.sheet, p.pn.r, p.pn.c, i + 1); });
+    const tot = this._src(cover); if (tot && /^\/?\s*\d*$/.test(b.val(tot.sh, tot.r, tot.c)) && b.val(tot.sh, tot.r, tot.c).replace(/^\/\s*/, '') !== String(P.n)) b.set(tot.sh, tot.r, tot.c, '/' + P.n, { keepNum: false });
+    this.analyze();
+  }
+  syncAllNumbers() { for (const c of this.numberGroups()) this.syncNumbers(c); }
+
   /* ---- 項目操作 ---- */
   itemCols(p) { const C = p.cols; return ['no', 'proc', 'item', 'std', 'work', 'date', 'person'].filter(k => C[k]); }
   readItem(p, it) {
