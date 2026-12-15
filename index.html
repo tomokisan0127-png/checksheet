@@ -2104,6 +2104,7 @@ function aiPrompt(tg, mode, refs) {
   const data = JSON.stringify(tg.map(x => ({ id: x.id, page: x.page, no: x.no, item: x.item, std: x.std })), null, 0).replace(/},{/g, '},\n{');
   const refBlock = refs && refs.length ? `\n\n【他機種（参考）】${S.ref.label} の同じページです。直す対象ではありません。\n` + refs.map(r => `■${r.page}（こちらの「${r.mine}」に対応）\n` + JSON.stringify(r.items.map(x => ({ no: x.no, item: x.item, std: x.std })), null, 0).replace(/},{/g, '},\n{')).join('\n') : '';
   const withRef = !!refBlock;
+  if (mode === 'propose') return proposePrompt(tg);
   if (mode === 'drawing') return `あなたは工作機械の組立職場で、「組立チェックシート」を図面と照らし合わせて確認（照査）する担当です。
 この依頼文と一緒に添付した図面（組立図・部品図・配管図・電気図など）と、下の【対象】のチェック項目を照査してください。
 
@@ -2168,7 +2169,7 @@ type は 矛盾／重複／単位／基準なし／あいまい／抜け／順�
 ${data}${refBlock}`;
 }
 function promptRefs(tg) {
-  const A = S.ai; if (!S.ref || !A.useRef || A.mode === 'text' || A.mode === 'drawing') return [];
+  const A = S.ai; if (!S.ref || !A.useRef || A.mode === 'text' || isDrawMode(A.mode)) return [];
   const out = []; for (const k of byKey(tg).keys()) { const p = pageByKey(k); const rp = p && pairOf(p); if (rp) out.push({ page: S.ref.cb.title(rp), mine: S.cb.title(p), items: refItems(rp) }); }
   return out;
 }
@@ -2189,9 +2190,9 @@ function parseAi(txt) {
   t = t.slice(a, b + 1).replace(/[“”]/g, '"');
   let j; try { j = JSON.parse(t); } catch (e) { try { j = JSON.parse(fixJsonText(t).replace(/,\s*([}\]])/g, '$1')); } catch (e2) { throw new Error('JSONの形が崩れています（途中で切れている可能性があります）'); } }
   if (Array.isArray(j)) j = { items: j };
-  const o = { items: Array.isArray(j.items) ? j.items : [], findings: Array.isArray(j.findings) ? j.findings : [], tags: j.tags && typeof j.tags === 'object' && !Array.isArray(j.tags) ? j.tags : {}, drawings: Array.isArray(j.drawings) ? j.drawings.map(String) : [] };
-  if (j.error && !o.findings.length && !o.items.length) throw new Error('AIからの返事：' + String(j.error));
-  if (!o.items.length && !o.findings.length && !Object.keys(o.tags).length && !o.drawings.length) throw new Error('items・findings が見つかりません');
+  const o = { items: Array.isArray(j.items) ? j.items : [], findings: Array.isArray(j.findings) ? j.findings : [], tags: j.tags && typeof j.tags === 'object' && !Array.isArray(j.tags) ? j.tags : {}, drawings: Array.isArray(j.drawings) ? j.drawings.map(String) : [], proposals: Array.isArray(j.proposals) ? j.proposals : null };
+  if (j.error && !o.findings.length && !o.items.length && !(o.proposals && o.proposals.length)) throw new Error('AIからの返事：' + String(j.error));
+  if (!o.items.length && !o.findings.length && !Object.keys(o.tags).length && !o.drawings.length && !o.proposals) throw new Error('items・findings が見つかりません');
   return o;
 }
 function buildRes(arr, tg) {
@@ -2302,17 +2303,17 @@ function renderAiTab(tg) {
   const md = (v, t, s) => `<label><input type="radio" name="md" value="${v}"${A.mode === v ? ' checked' : ''}><b>${t}</b><small>${s}</small></label>`;
   const prm = curPrompt(tg); const long = prm.length > 45000;
   let h = `<p class="meta">社内で使っているAI（Claudeなど）に、コピーと貼り付けでチェックしてもらいます。ツール自体はネットにつながりません。会社のAI利用ルールの範囲で使ってください。</p>
-  <div class="seg">${md('content', '内容チェック', '矛盾・重複・単位・基準なし・抜け・順序・分類')}${md('drawing', '図面と照査', '図面を添付して、番号・数値・ねじ・注記の抜けを照合')}${md('text', '文章の見直し', '誤字・表記ゆれ・問いかけの形')}${md('both', '両方', '文章の直しと内容チェックを一度に')}</div>
-  ${A.mode === 'drawing' ? drawBox(tg) : ''}
-  ${S.ref && A.mode !== 'text' && A.mode !== 'drawing' ? `<label class="opt"><input type="checkbox" id="useRef"${A.useRef ? ' checked' : ''}> ${esc(S.ref.label)} の同じページも参考として送る（${byKeyCount(tg)}ページ）</label>` : ''}
-  ${!S.ref && A.mode !== 'text' && A.mode !== 'drawing' ? '<p class="meta">他機種と比べたいときは「自動チェック」で比べるファイルを選ぶと、AIにも参考として送れます。</p>' : ''}
-  <h3><span class="stp">3</span>依頼文をコピーしてAIに送る${A.mode === 'drawing' ? '（図面も添付）' : ''}</h3>
+  <div class="seg">${md('content', '内容チェック', '矛盾・重複・単位・基準なし・抜け・順序・分類')}${md('drawing', '図面と照査', '図面を添付して、番号・数値・ねじ・注記の抜けを照合')}${md('propose', '図面から項目を提案', '図面を添付して、シートにない確認項目を提案。入れる場所も選べる')}${md('text', '文章の見直し', '誤字・表記ゆれ・問いかけの形')}${md('both', '両方', '文章の直しと内容チェックを一度に')}</div>
+  ${isDrawMode(A.mode) ? drawBox(tg) : ''}
+  ${S.ref && A.mode !== 'text' && !isDrawMode(A.mode) ? `<label class="opt"><input type="checkbox" id="useRef"${A.useRef ? ' checked' : ''}> ${esc(S.ref.label)} の同じページも参考として送る（${byKeyCount(tg)}ページ）</label>` : ''}
+  ${!S.ref && A.mode !== 'text' && !isDrawMode(A.mode) ? '<p class="meta">他機種と比べたいときは「自動チェック」で比べるファイルを選ぶと、AIにも参考として送れます。</p>' : ''}
+  <h3><span class="stp">3</span>依頼文をコピーしてAIに送る${isDrawMode(A.mode) ? '（図面も添付）' : ''}</h3>
   ${long ? `<p class="err">依頼文が長いので（約${Math.round(prm.length / 1000)}千字）、AIの返事が途中で切れることがあります。範囲を「このページだけ」や「今回変更したページ」に絞るのがおすすめです。</p>` : ''}
   <div class="row2"><button class="pri" id="aiCopy"${tg.length ? '' : ' disabled'}>AIへの依頼文をコピー</button>${navigator.share ? `<button id="aiShare"${tg.length ? '' : ' disabled'}>ほかのアプリに送る</button>` : ''}</div>
   <details><summary class="meta">依頼文の中身を見る</summary><textarea id="aiPrompt" readonly>${esc(prm)}</textarea></details>
   <h3><span class="stp">4</span>AIの返事を全部コピーして貼り付け</h3><textarea id="aiRes" placeholder="ここにAIの返事を貼り付け">${esc(A.raw || '')}</textarea><div class="row2"><button id="aiLoad" class="pri">結果を読み込む</button></div><div id="aiMsg"></div><div id="ckOut"></div>`;
   $('#ckBody').innerHTML = h;
-  for (const r of document.querySelectorAll('input[name=md]')) r.onchange = () => { A.mode = r.value; A.res = null; renderAi(); };
+  for (const r of document.querySelectorAll('input[name=md]')) r.onchange = () => { A.mode = r.value; A.res = null; A.props = null; renderAi(); };
   if ($('#useRef')) $('#useRef').onchange = e => { A.useRef = e.target.checked; renderAi(); };
   if ($('#drawInfo')) $('#drawInfo').onchange = e => { A.drawInfo = e.target.value; renderAi(); };
   $('#aiCopy').onclick = async () => { const t = curPrompt(tg); A.sig = sigOf(tg); try { await navigator.clipboard.writeText(t); toast('コピーしました。AIに貼り付けて送ってください'); } catch (e) { const ta = $('#aiPrompt'); ta.closest('details').open = true; ta.select(); try { document.execCommand('copy'); toast('コピーしました'); } catch (e2) { toast('自動でコピーできません。下の欄を選んでコピーしてください'); } } };
@@ -2320,12 +2321,15 @@ function renderAiTab(tg) {
   $('#aiLoad').onclick = () => {
     A.raw = $('#aiRes').value;
     if (A.sig && A.sig !== sigOf(tg)) { $('#aiMsg').innerHTML = '<p class="err">依頼文をコピーしたあとに、範囲かシートの中身が変わっています。もう一度「AIへの依頼文をコピー」からやり直してください。</p>'; return; }
-    try { const o = parseAi(A.raw); const b = buildAll(o, tg); const got = new Set(o.items.filter(x => x && x.id != null).map(x => String(x.id))); A.miss = A.mode === 'text' || A.mode === 'both' ? tg.filter(t => !got.has(t.id)) : []; A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
+    try { const o = parseAi(A.raw);
+      if (A.mode === 'propose') { if (!o.proposals) throw new Error('proposals が見つかりません（「図面から項目を提案」の依頼文で頼んだ返事か確認してください）'); A.props = buildProps(o.proposals, tg); A.drawings = o.drawings; A.res = null; A.miss = []; A.resSig = sigOf(tg); renderAi(); return; }
+      A.props = null; const b = buildAll(o, tg); const got = new Set(o.items.filter(x => x && x.id != null).map(x => String(x.id))); A.miss = A.mode === 'text' || A.mode === 'both' ? tg.filter(t => !got.has(t.id)) : []; A.res = b.R.sort((x, y) => LV_ORDER[x.lv] - LV_ORDER[y.lv]); A.tags = b.tags; A.drawings = b.drawings; A.resSig = sigOf(tg); A.filter = 'all'; renderAi(); }
     catch (e) { $('#aiMsg').innerHTML = /^AIからの返事/.test(e.message) ? `<p class="err">${esc(e.message)}。図面を添付してから、もう一度依頼してください。</p>` : `<p class="err">読み込めませんでした：${esc(e.message)}。AIの返事を最初から最後まで全部貼り付けてください。</p>`; }
   };
-  if (A.res && A.resSig !== sigOf(tg)) { A.res = null; $('#aiMsg').innerHTML = '<p class="err">シートが変わったため、前の結果は消しました。必要ならもう一度依頼してください。</p>'; }
+  if ((A.res || A.props) && A.resSig !== sigOf(tg)) { A.res = null; A.props = null; $('#aiMsg').innerHTML = '<p class="err">シートが変わったため、前の結果は消しました。必要ならもう一度依頼してください。</p>'; }
   // 「全項目を返して」と頼んでいるのに返ってこなかった項目は、黙って捨てずに知らせる
   if (A.res && A.miss && A.miss.length) { const by = byKey(A.miss); $('#aiMsg').innerHTML = `<p class="err"><b>AIの返事に ${A.miss.length}件の項目がありませんでした</b>（対象 ${tg.length}件中）。返事が途中で切れた可能性があります。この項目はチェックされていません。<br>${[...by.values()].slice(0, 8).map(ts => `${esc(ts[0].page)} No.${ts.map(t => esc(t.no || '-')).join(',')}`).join('<br>')}${by.size > 8 ? `<br>ほか${by.size - 8}ページ` : ''}<br>${A.scope === 'page' ? 'もう一度依頼してください。' : '範囲を「このページだけ」などに絞って、もう一度依頼してください。'}</p>`; }
+  if (A.props && A.mode === 'propose') showProps(A.props, tg);
   if (A.res) showResults(A.res, { empty: A.mode === 'drawing' ? '図面と食い違う点・抜けは見つかりませんでした。' : '直すところ・気になる点はありませんでした。', tags: A.tags, drawings: A.drawings });
 }
 function drawNos(tg) {
@@ -2484,6 +2488,145 @@ function tagsHtml(tags) {
   const fmt = ts => { const m = new Map(); for (const t of ts) { if (!m.has(t.page)) m.set(t.page, []); m.get(t.page).push(t.no || '-'); } return [...m].map(([p, ns]) => `${esc(p)} No.${ns.map(esc).join(',')}`).join('　'); };
   return `<details class="box" style="margin:8px 0"><summary><b>項目の分類（安全・重要工程・品質・記録）</b></summary>${CATS.map(c => (tags[c] || []).length ? `<p class="tagl"><b>${c}</b> ${tags[c].length}件<br><small class="meta">${fmt(tags[c])}</small></p>` : '').join('')}</details>`;
 }
+/* ---- 図面から項目を提案（新しい項目と、入れる場所） ---- */
+function isDrawMode(m) { return m === 'drawing' || m === 'propose'; }
+function propPages(tg) { const ks = [...byKey(tg).keys()]; return ks.map((k, n) => ({ pid: 'P' + (n + 1), key: k })); }
+function proposePrompt(tg) {
+  const pg = propPages(tg); const pidOf = {}; for (const x of pg) pidOf[x.key] = x.pid;
+  const pages = pg.map(x => { const p = pageByKey(x.key); return `${x.pid}：${p ? S.cb.title(p) : ''}${p ? `（${label(p)}）` : ''}`; }).join('\n');
+  const data = JSON.stringify(tg.map(x => ({ id: x.id, page: pidOf[x.key], no: x.no, item: x.item, std: x.std })), null, 0).replace(/},{/g, '},\n{');
+  return `あなたは工作機械の組立職場で、図面をもとに「組立チェックシート」に足すべき確認項目を提案する担当です。
+この依頼文と一緒に添付した図面（組立図・部品図・配管図・電気図など）と、下の【ページ】【今ある項目】を見て、図面の指示のうち今のチェックシートで確認していないものを、新しいチェック項目として提案してください。あわせて、その項目を入れる場所も決めてください。
+
+【提案する確認の例】
+- 注記・NOTE の指示（締付トルク、接着剤・グリス・シール剤の塗布、向き・基準側の指定、すき間・寸法、「〜に寄せて固定」「〜でズレの無いよう」など）
+- 基準項目・基準値・測定方法の表、重要マーク、調整値
+- 取り違えやすい部品（仕様違い A01／A02 など）の確認
+- 配線・配管・スイッチ・キー類の取付と動作の確認
+
+【守ること】
+- 図面から読み取れたことだけを根拠にする。推測で作業や数値を足さない。図面から読めない数値・測定具は「□□」と書く。
+- 今ある項目ですでに確認できているものは提案しない（言い方が違うだけのものも出さない）。
+- 1項目に問いは1つ。item は「〜しましたか」「〜になっていますか」の問いかけにする。std は基準値／測定具／確認方法（例：「トルクレンチ\\n6N·m」「目視」）で、今ある項目の書き方に合わせる。
+- basis は60字以内で、図面上の根拠（枚図・注記番号・風船番号・寸法など）を入れる。
+- 入れる場所：page に【ページ】の記号（P1 など）、after に「この項目の下に入れる」という【今ある項目】の id を入れる。ページの先頭なら "top"、最後なら "end"。作業の順番として自然な所、関係の深い項目のすぐ下を選ぶ。合うページがなければ、いちばん近いページの "end"。
+- level は「要確認」（入れないと品質・安全に影響しそう）／「提案」（あると良い）のどちらか。
+- 多くても20件まで。大事なものから順に並べる。
+- 図面が添付されていない・読めない場合は、proposals を空にして "error" に理由を書く。
+
+【出力】JSONだけを返してください（説明文やコードブロックは不要）。
+{"drawings":["読み取った図面番号と図面名"],"proposals":[{"page":"P1","after":"8","level":"要確認","item":"ドアのUナット（M6）は規定トルクで締め付けましたか","std":"トルクレンチ\\n6N·m","basis":"6/8枚図 NOTE05 Uナット締付トルク 6Nm（M6）"},{"page":"P1","after":"end","level":"提案","item":"ネームプレートは両面テープで取り付けましたか","std":"目視","basis":"4/8枚図 109 両面テープにて取付"}]}
+${S.ai && S.ai.drawInfo && S.ai.drawInfo.trim() ? `\n【図面について（作業者からのメモ）】\n${S.ai.drawInfo.trim()}\n` : ''}
+【ページ】
+${pages}
+
+【今ある項目】
+${data}`;
+}
+function buildProps(arr, tg) {
+  const tm = {}; for (const t of tg) tm[t.id] = t;
+  const pg = propPages(tg); const keyOf = {}; for (const x of pg) keyOf[x.pid] = x.key;
+  const out = [];
+  for (const x of arr) {
+    if (!x || !String(x.item || '').trim()) continue;
+    const aft = String(x.after == null ? 'end' : x.after).trim(); const t = tm[aft];
+    let k = t ? t.key : keyOf[String(x.page || '').trim()] || (pg[0] && pg[0].key); const p = pageByKey(k); if (!p) continue;
+    const i = t ? t.i : /^(top|先頭|0)$/i.test(aft) ? -1 : p.items.length - 1;
+    const level = x.level === '要確認' ? '要確認' : '提案';
+    out.push({ item: String(x.item).trim(), std: String(x.std || '').trim(), basis: String(x.basis || x.msg || x.reason || '').trim(), level, lv: LV[level], key: k, i, ai: { key: k, i }, on: false });
+  }
+  return out;
+}
+// 入れる場所の選択肢（-1 はページの先頭）
+function posOpts(p, sel) {
+  const cb = S.cb; let h = `<option value="-1"${sel === -1 ? ' selected' : ''}>いちばん上</option>`; let title = '';
+  p.items.forEach((it, i) => {
+    const o = cb.readItem(p, it);
+    if (it.sec === 'title') { title = o.item; return; }
+    const last = i === p.items.length - 1;
+    const l = it.sec === 'hdr' ? `大項目「${short(title, 14)}」の先頭` : `No.${o.no || '-'}「${short(o.item, 16)}」の下${last ? '（最後）' : ''}`;
+    h += `<option value="${i}"${sel === i ? ' selected' : ''}>${esc(l)}</option>`;
+  });
+  return h;
+}
+function propNear(x) { // 入れる先のページに似た項目があるか
+  const p = pageByKey(x.key); if (!p) return null; const a = key2(x.item); if (a.length < 4) return null; let best = null, bs = 0;
+  for (const it of p.items) { if (it.sec) continue; const o = S.cb.readItem(p, it); const s = dice(a, key2(o.item)); if (s > bs) { bs = s; best = o; } }
+  return bs >= 0.6 ? best : null;
+}
+function showProps(P, tg) {
+  const A = S.ai; const out = $('#ckOut'); if (!out) return;
+  let h = `<h3><span class="stp">✓</span>結果：追加する項目の案</h3>`;
+  if (A.drawings && A.drawings.length) h += `<div class="box" style="padding:8px 12px;margin-bottom:8px"><b style="font-size:14px">AIが読み取った図面</b><br><span class="meta">${A.drawings.map(esc).join('／')}</span></div>`;
+  if (!P.length) { out.innerHTML = h + '<p class="meta">追加した方がよい項目は見つかりませんでした。</p>'; return; }
+  const nHi = P.filter(x => x.lv === 'hi').length;
+  h += `<div class="sum">${nHi ? `<div class="hi">要確認<b>${nHi}</b></div>` : ''}${P.length - nHi ? `<div class="lo">提案<b>${P.length - nHi}</b></div>` : ''}</div>`;
+  h += `<p class="meta">使う案にチェックを入れて、入れるページと場所を選んでください。場所はAIのおすすめが最初に選ばれています。</p>`;
+  const pages = S.cb.pages.filter(okPage);
+  P.forEach((x, k) => {
+    const p = pageByKey(x.key); const near = propNear(x);
+    const blank = hasBl(x.item) || hasBl(x.std);
+    const moved = x.key !== x.ai.key || x.i !== x.ai.i;
+    h += `<div class="res ${x.lv}${x.on ? ' on' : ''}"><label class="h"><input type="checkbox" data-pp="${k}"${x.on ? ' checked' : ''}><span class="badge ${x.lv}">${esc(x.level)}</span><span class="badge ty">新しい項目</span><span class="badge src">AI</span></label>`;
+    h += `<div class="df2"><ins>${esc(x.item)}</ins>${x.std ? `<br><small>基準：<ins>${esc(x.std)}</ins></small>` : ''}</div>`;
+    if (x.basis) h += `<div class="msg">図面の根拠：${esc(x.basis)}</div>`;
+    h += `<label class="f" for="pp_pg${k}" style="font-size:14px;color:var(--sub);font-weight:700;display:block;margin:8px 0 4px">入れるページ</label><select id="pp_pg${k}" data-ppg="${k}">${pages.map(q => `<option value="${esc(key(q))}"${key(q) === x.key ? ' selected' : ''}>${esc(S.cb.pageNo(q) || '')}　${esc(S.cb.title(q))}</option>`).join('')}</select>`;
+    h += `<label class="f" for="pp_ps${k}" style="font-size:14px;color:var(--sub);font-weight:700;display:block;margin:8px 0 4px">入れる場所</label><select id="pp_ps${k}" data-pps="${k}">${p ? posOpts(p, x.i) : ''}</select>`;
+    const tags = [];
+    if (moved) tags.push('<span class="gtag">場所をAIの案から変えました</span>');
+    if (near) tags.push(`<span class="wtag">似た項目があります：No.${esc(near.no || '-')}「${esc(short(near.item, 20))}」</span>`);
+    if (blank) tags.push('<span class="wtag">□□ を埋めてから使ってください</span>');
+    if (tags.length) h += `<div class="ftags">${tags.join('')}</div>`;
+    h += `<div class="acts"><button class="sm" data-ppe="${k}">✎ 文言を直す</button>${moved ? `<button class="sm" data-ppr="${k}">AIの場所に戻す</button>` : ''}</div></div>`;
+  });
+  const sel = P.filter(x => x.on).length;
+  h += `<div class="stick"><div class="row2" style="margin:0;flex-wrap:nowrap"><button class="sm" id="ppAll">全部選ぶ</button><button class="sm" id="ppNone">外す</button><button class="pri" id="ppApply" style="flex:1 1 auto;min-height:44px">選んだ ${sel} 件を追加</button></div></div>`;
+  out.innerHTML = h;
+  const again = () => showProps(P, tg);
+  for (const c of out.querySelectorAll('input[data-pp]')) c.onchange = () => { P[+c.dataset.pp].on = c.checked; c.closest('.res').classList.toggle('on', c.checked); $('#ppApply').textContent = `選んだ ${P.filter(x => x.on).length} 件を追加`; };
+  for (const e of out.querySelectorAll('[data-ppg]')) e.onchange = () => { const x = P[+e.dataset.ppg]; x.key = e.value; const p = pageByKey(x.key); x.i = x.key === x.ai.key ? x.ai.i : (p ? p.items.length - 1 : -1); x.on = true; again(); };
+  for (const e of out.querySelectorAll('[data-pps]')) e.onchange = () => { const x = P[+e.dataset.pps]; x.i = +e.value; x.on = true; again(); };
+  for (const b of out.querySelectorAll('[data-ppr]')) b.onclick = () => { const x = P[+b.dataset.ppr]; x.key = x.ai.key; x.i = x.ai.i; again(); };
+  for (const b of out.querySelectorAll('[data-ppe]')) b.onclick = async () => {
+    const x = P[+b.dataset.ppe];
+    const r = await modal({ title: '追加する項目の文言', body: fld('チェック項目', 'item', x.item) + fld('基準値／測定具', 'std', x.std) + '<p class="meta">「□□」は値や測定具を入れる所です。図面で確かめて入れてください。</p>', buttons: ['|', { label: 'やめる', value: null }, { label: 'この文言で使う', value: 'ok', cls: 'pri' }] });
+    if (r.v !== 'ok') return; if (!String(r.data.item || '').trim()) { toast('チェック項目が空です'); return; }
+    x.item = r.data.item.trim(); x.std = (r.data.std || '').trim(); x.on = true; again();
+  };
+  $('#ppAll').onclick = () => { P.forEach(x => x.on = true); again(); };
+  $('#ppNone').onclick = () => { P.forEach(x => x.on = false); again(); };
+  $('#ppApply').onclick = async () => {
+    const L = P.map((x, n) => ({ ...x, n })).filter(x => x.on);
+    if (!L.length) { toast('追加する案にチェックを入れてください'); return; }
+    const bad = L.find(x => hasBl(x.item) || hasBl(x.std));
+    if (bad) { await modal({ title: '□□ が残っています', body: `<p>「${esc(short(bad.item, 40))}」に「□□」が残っています。「✎ 文言を直す」で値や測定具を入れてから追加してください。</p>`, buttons: ['|', { label: 'わかった', cls: 'pri' }] }); return; }
+    if (A.sig && A.resSig !== sigOf(tg)) { toast('シートが変わっています。もう一度依頼してください'); return; }
+    const where = x => { const p = pageByKey(x.key); if (!p) return ''; const o = x.i >= 0 && p.items[x.i] ? S.cb.readItem(p, p.items[x.i]) : null; return `${S.cb.title(p)}　${x.i < 0 ? 'いちばん上' : p.items[x.i].sec === 'hdr' ? '大項目の先頭' : `No.${o.no || '-'}の下`}`; };
+    const body = `<p>${L.length}件の項目を追加します。追加した項目は、ページの画面で直したり動かしたりできます。</p><div class="box" style="padding:8px 12px">${L.map(x => `<p style="margin:4px 0"><small class="meta">${esc(where(x))}</small><br>${esc(short(x.item, 50))}</p>`).join('')}</div>`;
+    const r = await modal({ title: '項目を追加', body, buttons: ['|', { label: 'やめる', value: null }, { label: '追加する', value: 'ok', cls: 'pri' }] });
+    if (r.v !== 'ok') return;
+    await runPropAdds(L);
+    toast(L.length + '件を追加しました');
+    A.props = null; A.raw = ''; A.sig = null;
+    if (A.from && pageByKey(A.from)) { S.view = 'page'; S.pageKey = A.from; } else S.view = 'home'; render();
+  };
+}
+// 下の行から順に入れる（上のページ・上の項目の位置がずれないように）。同じ場所に複数入れるときは、案の順番どおりに並ぶよう後ろの案から入れる
+async function runPropAdds(L) {
+  busy(true); await tick();
+  try {
+    const rowOf = x => { const p = pageByKey(x.key); if (!p) return 0; return x.i >= 0 && p.items[x.i] ? p.items[x.i].r1 : p.hdr; };
+    const list = L.map(x => ({ ...x, sheet: x.key.slice(0, x.key.lastIndexOf('#')), r: rowOf(x) })).sort((a, b) => a.sheet < b.sheet ? -1 : a.sheet > b.sheet ? 1 : b.r - a.r || b.n - a.n);
+    for (const x of list) {
+      const p = pageByKey(x.key); if (!p) continue;
+      const d = { item: x.item }; if (p.cols.std) d.std = x.std;
+      const op = { t: 'add', key: key(p), i: x.i, d, info: { kind: '追加', title: S.cb.title(p), label: label(p), toc: p.toc, example: p.example } };
+      apply(op, false); S.ops.push(op);
+    }
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
+  persistOps(); busy(false); render();
+}
+
 /* ---------- 印刷イメージのプレビュー ---------- */
 const PAL = ['000000','FFFFFF','FF0000','00FF00','0000FF','FFFF00','FF00FF','00FFFF','000000','FFFFFF','FF0000','00FF00','0000FF','FFFF00','FF00FF','00FFFF','800000','008000','000080','808000','800080','008080','C0C0C0','808080','9999FF','993366','FFFFCC','CCFFFF','660066','FF8080','0066CC','CCCCFF','000080','FF00FF','FFFF00','00FFFF','800080','800000','008080','0000FF','00CCFF','CCFFFF','CCFFCC','FFFF99','99CCFF','FF99CC','CC99FF','FFCC99','3366FF','33CCCC','99CC00','FFCC00','FF9900','FF6600','666699','969696','003366','339966','003300','333300','993300','993366','333399','333333'];
 const xch = (el, n) => { const o = []; if (!el) return o; for (let x = el.firstChild; x; x = x.nextSibling) if (x.nodeType === 1 && (x.localName || x.nodeName.replace(/^.*:/, '')) === n) o.push(x); return o; };
