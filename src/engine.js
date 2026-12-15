@@ -950,10 +950,14 @@ class CheckBook {
     const n = it.r2 - it.r1 + 1;
     // 工程名が消える場合は次の行に引き継ぐ
     if (p.cols.proc) { const g = b.mergeAt(sh, it.r1, p.cols.proc); if (g && g.r1 === it.r1 && g.r2 > it.r2) { const v = b.val(sh, g.r1, p.cols.proc); b.set(sh, it.r2 + 1, p.cols.proc, v, { keepNum: false }); } }
-    const C = p.cols; const firstNo = idx === 0 && C.no && p.items.length > 1 ? parseFloat(b.val(sh, it.r1, C.no)) : NaN;
+    // 消した項目の番号を、すぐ下の項目が引き継ぐ（大項目の中の 1 番を消しても、下が 1 番に繰り上がる）
+    const C = p.cols; const nx = p.items[idx + 1];
+    const myNo = C.no && !it.sec ? parseFloat(b.val(sh, it.r1, C.no)) : NaN;
+    const nxNo = nx && !nx.sec && C.no && !b.info(sh, nx.r1, C.no).f ? parseFloat(b.val(sh, nx.r1, C.no)) : NaN;
+    const inherit = myNo > 0 && nxNo > 0 && (idx === 0 || nxNo === myNo + 1);
     b.shiftRows(sh, it.r1, -n);
     this.reanalyze(); const np = this._samePage(p);
-    if (firstNo > 0 && np && np.items[0] && !b.info(sh, np.items[0].r1, C.no).f && !isNaN(parseFloat(b.val(sh, np.items[0].r1, C.no)))) b.set(sh, np.items[0].r1, C.no, firstNo);
+    if (inherit && np && np.items[idx] && !np.items[idx].sec) b.set(sh, np.items[idx].r1, C.no, myNo);
     this.renumber(np); return np;
   }
   moveItem(p, idx, d) {
@@ -1018,12 +1022,15 @@ class CheckBook {
     b.shiftRows(sh, start, -(end - start + 1));
     this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
   }
-  renumber(p) {
+  // restart: 大項目の後は 1 から（「番号を振り直す」ボタン用）
+  renumber(p, restart) {
     if (!p || !p.cols || !p.cols.no) return;
     const sh = p.sheet; const pages = [p];
-    let n = null;
+    let n = null; let fresh = false;
     for (const pg of pages) for (const it of pg.items) {
+      if (it.sec) { n = null; if (restart) fresh = true; continue; }
       const inf = this.b.info(sh, it.r1, pg.cols.no); if (inf.f) continue;
+      if (fresh && n == null && inf.raw !== '' && !isNaN(parseFloat(inf.raw))) { fresh = false; if (parseFloat(inf.raw) !== 1) this.b.set(sh, it.r1, pg.cols.no, 1); n = 1; continue; }
       const v = parseFloat(inf.raw);
       if (n == null && (inf.raw === '' || isNaN(v))) continue;
       if (n == null) { if (isNaN(v) || inf.raw === '') continue; n = v; if (v === 0) { n = 1; this.b.set(sh, it.r1, pg.cols.no, 1); } continue; }

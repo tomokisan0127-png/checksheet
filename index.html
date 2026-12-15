@@ -1272,10 +1272,14 @@ class CheckBook {
     const n = it.r2 - it.r1 + 1;
     // 工程名が消える場合は次の行に引き継ぐ
     if (p.cols.proc) { const g = b.mergeAt(sh, it.r1, p.cols.proc); if (g && g.r1 === it.r1 && g.r2 > it.r2) { const v = b.val(sh, g.r1, p.cols.proc); b.set(sh, it.r2 + 1, p.cols.proc, v, { keepNum: false }); } }
-    const C = p.cols; const firstNo = idx === 0 && C.no && p.items.length > 1 ? parseFloat(b.val(sh, it.r1, C.no)) : NaN;
+    // 消した項目の番号を、すぐ下の項目が引き継ぐ（大項目の中の 1 番を消しても、下が 1 番に繰り上がる）
+    const C = p.cols; const nx = p.items[idx + 1];
+    const myNo = C.no && !it.sec ? parseFloat(b.val(sh, it.r1, C.no)) : NaN;
+    const nxNo = nx && !nx.sec && C.no && !b.info(sh, nx.r1, C.no).f ? parseFloat(b.val(sh, nx.r1, C.no)) : NaN;
+    const inherit = myNo > 0 && nxNo > 0 && (idx === 0 || nxNo === myNo + 1);
     b.shiftRows(sh, it.r1, -n);
     this.reanalyze(); const np = this._samePage(p);
-    if (firstNo > 0 && np && np.items[0] && !b.info(sh, np.items[0].r1, C.no).f && !isNaN(parseFloat(b.val(sh, np.items[0].r1, C.no)))) b.set(sh, np.items[0].r1, C.no, firstNo);
+    if (inherit && np && np.items[idx] && !np.items[idx].sec) b.set(sh, np.items[idx].r1, C.no, myNo);
     this.renumber(np); return np;
   }
   moveItem(p, idx, d) {
@@ -1340,12 +1344,15 @@ class CheckBook {
     b.shiftRows(sh, start, -(end - start + 1));
     this.reanalyze(); const np = this._samePage(p); this.renumber(np); return np;
   }
-  renumber(p) {
+  // restart: 大項目の後は 1 から（「番号を振り直す」ボタン用）
+  renumber(p, restart) {
     if (!p || !p.cols || !p.cols.no) return;
     const sh = p.sheet; const pages = [p];
-    let n = null;
+    let n = null; let fresh = false;
     for (const pg of pages) for (const it of pg.items) {
+      if (it.sec) { n = null; if (restart) fresh = true; continue; }
       const inf = this.b.info(sh, it.r1, pg.cols.no); if (inf.f) continue;
+      if (fresh && n == null && inf.raw !== '' && !isNaN(parseFloat(inf.raw))) { fresh = false; if (parseFloat(inf.raw) !== 1) this.b.set(sh, it.r1, pg.cols.no, 1); n = 1; continue; }
       const v = parseFloat(inf.raw);
       if (n == null && (inf.raw === '' || isNaN(v))) continue;
       if (n == null) { if (isNaN(v) || inf.raw === '') continue; n = v; if (v === 0) { n = 1; this.b.set(sh, it.r1, pg.cols.no, 1); } continue; }
@@ -1740,6 +1747,7 @@ function apply0(op, replay) {
     case 'delSec': res = cb.deleteSection(p, op.i); break;
     case 'move': cb.moveItem(p, op.i, op.d); break;
     case 'title': cb.setTitle(p, op.v); break;
+    case 'renumItems': cb.renumber(p, true); break;
     case 'tocFix': cb.fixToc(p, op.r); break;
     case 'addPage': res = cb.addPage(p, op.v, op.mode, op.pos ? pageByKey(op.pos) : null); break;
     case 'addTable': res = cb.createTablePage(p, pageByKey(op.pos), op.v, op.headers, op.rows); break;
@@ -1974,9 +1982,13 @@ async function rowMenu(p, r) {
 /* ---- ページ操作 ---- */
 async function pageMenu() {
   const p = pageByKey(S.pageKey); const cb = S.cb;
-  const r = await modal({ title: 'ページ操作', body: `<p class="meta">${esc(cb.title(p))}（${esc(label(p))}）</p><p class="meta">追加したページは目次・ページ番号・総ページ数を自動で振り直します。${p.sheet.pages.length > 1 ? '新しいページはこのシートの最後のページの次に入ります。' : ''}</p>`, buttons: [...(p.cols ? [{ label: '文章・内容チェック', value: 'ai' }] : []), { label: '＋ ページ追加', value: 'blank' }, ...(p.title ? [{ label: '名前を変更', value: 'title' }] : []), { label: 'ページ削除', value: 'del' }, '|', { label: '閉じる', value: null }] });
+  const r = await modal({ title: 'ページ操作', body: `<p class="meta">${esc(cb.title(p))}（${esc(label(p))}）</p><p class="meta">追加したページは目次・ページ番号・総ページ数を自動で振り直します。${p.sheet.pages.length > 1 ? '新しいページはこのシートの最後のページの次に入ります。' : ''}</p>`, buttons: [...(p.cols ? [{ label: '文章・内容チェック', value: 'ai' }, { label: '項目の番号を振り直す', value: 'renum' }] : []), { label: '＋ ページ追加', value: 'blank' }, ...(p.title ? [{ label: '名前を変更', value: 'title' }] : []), { label: 'ページ削除', value: 'del' }, '|', { label: '閉じる', value: null }] });
   if (!r.v) return;
   if (r.v === 'ai') return openAi(p);
+  if (r.v === 'renum') {
+    const ok = await ask('項目の番号を振り直す', 'このページの項目の番号を 1, 2, 3… と続けて振り直します。大項目の下は 1 から始めます。ページの最初の番号（前のページからの続き番号）はそのままです。番号の空いた所も詰めます。', '振り直す'); if (!ok) return;
+    await run({ t: 'renumItems', key: key(p) }, { kind: '変更' }); toast('番号を振り直しました'); return;
+  }
   if (r.v === 'blank' || r.v === 'copy') { return addPageDialog(p); }
   if (false) {
     const base = cb.title(p).replace(/[(（]\d+[)）]$/, '');
@@ -3531,7 +3543,7 @@ function revDiffHtml(e, i, list) {
 function bindRevDiff() { for (const b of document.querySelectorAll('#dlgB [data-rs]')) b.onclick = () => { const t = document.getElementById('f_content' + b.dataset.rs); if (t) { t.value = b.dataset.sum; t.dispatchEvent(new Event('input')); toast('変更内容に書き込みました。必要なら短く直してください'); } }; }
 /* ---------- 図・表エディタ（絵にしてページに貼る） ---------- */
 const FIG_COLORS = [['#e53935', '赤'], ['#1e5fd6', '青'], ['#111111', '黒'], ['#f5b400', '黄'], ['#ffffff', '白']];
-const FIG_TOOLS = [['sel', '選ぶ・動かす'], ['arrow', '矢印'], ['line', '線'], ['dim', '寸法'], ['ell', '丸'], ['rect', '四角'], ['text', '文字'], ['num', '番号'], ['crop', '切り取り']];
+const FIG_TOOLS = [['sel', '選ぶ・動かす'], ['arrow', '矢印'], ['line', '線'], ['dim', '寸法'], ['ell', '丸'], ['rect', '四角'], ['tbl', '表'], ['text', '文字'], ['num', '番号'], ['crop', '切り取り']];
 const NUMS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 const newFigId = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 function figBlank(kind) {
@@ -3587,6 +3599,7 @@ function drawObj(x, o, u) {
     if (o.t === 'dim') { drawArrowHead(x, o.x1, o.y1, o.x2, o.y2, hs); drawArrowHead(x, o.x2, o.y2, o.x1, o.y1, hs); if (o.s) { const mx = (o.x1 + o.x2) / 2, my = (o.y1 + o.y2) / 2; labelBox(x, o.s, mx, my, fs, o.c, u, true); } }
   } else if (o.t === 'ell') { halo(() => { x.beginPath(); x.ellipse(o.x + o.w / 2, o.y + o.h / 2, Math.abs(o.w / 2), Math.abs(o.h / 2), 0, 0, Math.PI * 2); x.stroke(); }); }
   else if (o.t === 'rect') { halo(() => { x.strokeRect(o.x, o.y, o.w, o.h); }); }
+  else if (o.t === 'tbl') drawTbl(x, o, u, lw, fs * 1.3);
   else if (o.t === 'text') labelBox(x, o.s, o.x, o.y, fs, o.c, u, false);
   else if (o.t === 'num') { const r = fs * 0.85; x.beginPath(); x.arc(o.x, o.y, r, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill(); x.lineWidth = Math.max(lw * 0.8, u * 1.4); x.strokeStyle = o.c; x.stroke(); x.fillStyle = o.c; x.font = `700 ${fs * 1.05}px "BIZ UDPゴシック","Hiragino Sans",sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(o.n), o.x, o.y + fs * 0.04); }
 }
@@ -3607,7 +3620,7 @@ function paintDraw(cv, D, img, opt = {}) {
   cv.width = D.W; cv.height = D.H; const x = cv.getContext('2d'); const u = figUnit(D);
   x.fillStyle = '#fff'; x.fillRect(0, 0, D.W, D.H); if (img) x.drawImage(img, 0, 0, D.W, D.H);
   for (const o of D.objs) drawObj(x, o, u); if (opt.temp) drawObj(x, opt.temp, u);
-  if (opt.sel >= 0 && D.objs[opt.sel]) { const b = objBox(D.objs[opt.sel], x, u); x.save(); x.setLineDash([u * 4, u * 3]); x.strokeStyle = '#1a56b5'; x.lineWidth = u * 1.2; x.strokeRect(b.x - u * 5, b.y - u * 5, b.w + u * 10, b.h + u * 10); x.restore(); }
+  if (opt.sel >= 0 && D.objs[opt.sel]) { const o = D.objs[opt.sel]; const b = objBox(o, x, u); x.save(); x.setLineDash([u * 4, u * 3]); x.strokeStyle = '#1a56b5'; x.lineWidth = u * 1.2; x.strokeRect(b.x - u * 5, b.y - u * 5, b.w + u * 10, b.h + u * 10); x.setLineDash([]); if (['tbl', 'rect', 'ell'].includes(o.t)) { const s = u * 9; x.fillStyle = '#1a56b5'; x.fillRect(b.x + b.w - s / 2, b.y + b.h - s / 2, s, s); } x.restore(); }
   if (opt.crop) { const c = opt.crop; x.save(); x.fillStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.rect(0, 0, D.W, D.H); x.rect(c.x, c.y, c.w, c.h); x.fill('evenodd'); x.setLineDash([u * 5, u * 3]); x.strokeStyle = '#fff'; x.lineWidth = u * 1.5; x.strokeRect(c.x, c.y, c.w, c.h); x.restore(); }
 }
 function hitObj(D, px, py) {
@@ -3618,6 +3631,56 @@ function hitObj(D, px, py) {
     const b = objBox(o, x, u); if (px >= b.x - tol && px <= b.x + b.w + tol && py >= b.y - tol && py <= b.y + b.h + tol) return i;
   }
   return -1;
+}
+
+/* ---- 図の中の表（行・列を決めて置く。大きさ・列の幅・行の高さはドラッグで変える） ---- */
+const TBL_MIN = 12;
+function tblEdges(o) { const xs = [o.x], ys = [o.y]; o.cw.forEach((f, i) => xs.push(xs[i] + f * o.w)); o.rh.forEach((f, i) => ys.push(ys[i] + f * o.h)); return { xs, ys }; }
+function newTbl(a, b, nr, nc, head, base) {
+  const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y);
+  return { t: 'tbl', x: x0, y: y0, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y), cw: Array(nc).fill(1 / nc), rh: Array(nr).fill(1 / nr), cells: Array.from({ length: nr }, () => Array(nc).fill('')), head, ...base };
+}
+function drawTbl(x, o, u, lw, fs) {
+  const { xs, ys } = tblEdges(o); const tc = o.c === '#ffffff' || o.c === '#f5b400' ? '#111111' : o.c;
+  x.save(); x.fillStyle = 'rgba(255,255,255,.92)'; x.fillRect(o.x, o.y, o.w, o.h);
+  if (o.head) { x.fillStyle = 'rgba(204,242,255,.95)'; x.fillRect(o.x, o.y, o.w, ys[1] - ys[0]); }
+  const font = b => `${b ? 700 : 400} ${fs}px "BIZ UDPゴシック","Hiragino Sans",sans-serif`; const pad = fs * 0.25, lh = fs * 1.2;
+  o.cells.forEach((row, i) => row.forEach((v, j) => {
+    if (!v) return; const X = xs[j], Y = ys[i], W = xs[j + 1] - X, H = ys[i + 1] - Y;
+    x.save(); x.beginPath(); x.rect(X, Y, W, H); x.clip(); x.font = font(o.head && i === 0); x.fillStyle = tc; x.textBaseline = 'top';
+    const lines = []; for (const para of String(v).split('\n')) { let line = ''; for (const ch of para) { if (x.measureText(line + ch).width > W - pad * 2 && line) { lines.push(line); line = ch; } else line += ch; } lines.push(line); }
+    const th = lines.length * lh; const center = (o.head && i === 0) || lines.length === 1;
+    lines.forEach((l, k) => { const tw = x.measureText(l).width; x.fillText(l, center ? X + (W - tw) / 2 : X + pad, Y + Math.max(pad, (H - th) / 2) + k * lh + fs * 0.1); });
+    x.restore();
+  }));
+  x.strokeStyle = o.c === '#ffffff' ? '#111111' : o.c; x.lineWidth = Math.max(lw * 0.7, u * 1.2); x.beginPath();
+  for (const X of xs) { x.moveTo(X, o.y); x.lineTo(X, o.y + o.h); } for (const Y of ys) { x.moveTo(o.x, Y); x.lineTo(o.x + o.w, Y); } x.stroke(); x.restore();
+}
+// 選んでいる図形のどこをつかんだか：右下の角（大きさ）／表の縦線・横線（幅・高さ）
+function grabAt(o, p, u) {
+  const tol = u * 12; if (!['tbl', 'rect', 'ell'].includes(o.t)) return null;
+  const b = { x: Math.min(o.x, o.x + o.w), y: Math.min(o.y, o.y + o.h), w: Math.abs(o.w), h: Math.abs(o.h) };
+  if (Math.abs(p.x - (b.x + b.w)) < tol && Math.abs(p.y - (b.y + b.h)) < tol) return { mode: 'size' };
+  if (o.t !== 'tbl') return null; const { xs, ys } = tblEdges(o); const t2 = tol * 0.7;
+  if (p.y > o.y && p.y < o.y + o.h) for (let k = 1; k < xs.length - 1; k++) if (Math.abs(p.x - xs[k]) < t2) return { mode: 'col', k };
+  if (p.x > o.x && p.x < o.x + o.w) for (let k = 1; k < ys.length - 1; k++) if (Math.abs(p.y - ys[k]) < t2) return { mode: 'row', k };
+  return null;
+}
+function tblCellAt(o, p) { const { xs, ys } = tblEdges(o); let i = -1, j = -1; for (let k = 0; k < ys.length - 1; k++) if (p.y >= ys[k] && p.y <= ys[k + 1]) i = k; for (let k = 0; k < xs.length - 1; k++) if (p.x >= xs[k] && p.x <= xs[k + 1]) j = k; return i >= 0 && j >= 0 ? [i, j] : null; }
+function tblResize(o, n, isRow, add) { // 行・列を足す／減らす（大きさはそのまま、等分ではなく今の比率を保つ）
+  const arr = isRow ? o.rh : o.cw; if (!add && arr.length <= 1) return;
+  if (add) { const f = 1 / (arr.length + 1); for (let i = 0; i < arr.length; i++) arr[i] *= (1 - f); arr.push(f); if (isRow) o.cells.push(Array(o.cw.length).fill('')); else o.cells.forEach(r => r.push('')); }
+  else { const f = arr.pop(); for (let i = 0; i < arr.length; i++) arr[i] /= (1 - f); if (isRow) o.cells.pop(); else o.cells.forEach(r => r.pop()); }
+}
+async function tblTextDlg(o, focus) {
+  const nr = o.cells.length, nc = o.cw.length;
+  let body = `<p class="meta">マスに文字を入れます（改行もできます）。</p><div class="twrap"><table class="ted"><tbody>`;
+  o.cells.forEach((r, i) => { body += '<tr>' + r.map((v, j) => `<td${o.head && i === 0 ? ' class="th"' : ''}><textarea rows="1" name="c${i}_${j}" id="tc${i}_${j}" aria-label="${i + 1}行${j + 1}列">${esc(v)}</textarea></td>`).join('') + '</tr>'; });
+  body += `</tbody></table></div><label class="opt" style="margin-top:8px"><input type="checkbox" name="head"${o.head ? ' checked' : ''}> 1行目を見出しにする（太字・水色）</label>`;
+  const pr = modal({ title: `表の文字（${nr}行×${nc}列）`, body, buttons: ['|', { label: 'やめる', value: null }, { label: 'OK', value: 'ok', cls: 'pri' }] });
+  if (focus) { const t = $(`#tc${focus[0]}_${focus[1]}`); if (t) t.focus(); }
+  const r = await pr; if (r.v !== 'ok') return false;
+  figPush(); o.cells = o.cells.map((row, i) => row.map((v, j) => r.data[`c${i}_${j}`] ?? v)); o.head = !!r.data.head; return true;
 }
 
 /* ---- 表を絵にする ---- */
@@ -3656,8 +3719,8 @@ function renderFig() {
     } else {
       h += `<div class="ftools">${FIG_TOOLS.map(([v, l]) => `<button class="sm" data-ft="${v}" aria-pressed="${F.tool === v}">${l}</button>`).join('')}</div>
       <div class="ftools">${FIG_COLORS.map(([c, l]) => `<button class="sm sw" data-fc="${c}" aria-pressed="${F.color === c}" aria-label="${l}"><span style="background:${c}"></span>${l}</button>`).join('')}<span class="fsep"></span>${['細', '中', '太'].map((l, i) => `<button class="sm" data-fw="${i + 1}" aria-pressed="${F.lw === i + 1}">線${l}</button>`).join('')}${['小', '中', '大'].map((l, i) => `<button class="sm" data-fs="${i + 1}" aria-pressed="${F.fs === i + 1}">字${l}</button>`).join('')}</div>
-      <div class="ftools"><button class="sm" id="fUndo"${F.hist.length ? '' : ' disabled'}>↶ 元に戻す</button><button class="sm danger" id="fDel"${F.sel >= 0 ? '' : ' disabled'}>選んだものを消す</button>${F.sel >= 0 && ['text', 'dim'].includes((D.objs[F.sel] || {}).t) ? '<button class="sm" id="fEdT">文字を直す</button>' : ''}${F.crop ? '<button class="sm pri" id="fCropGo">この範囲で切り取る</button>' : ''}<button class="sm" id="fRe">${D.base ? '写真を変える' : '写真を入れる'}</button></div>
-      <div class="cvwrap"><canvas id="fCv"></canvas></div><p class="meta">${{ sel: '書いたものをタップで選び、ドラッグで動かします。', arrow: 'ドラッグで矢印を引きます（指を離した所が矢じり）。', line: 'ドラッグで線を引きます。', dim: 'ドラッグで寸法線を引くと、寸法の文字を聞きます。', ell: 'ドラッグで丸を描きます。', rect: 'ドラッグで四角を描きます。', text: '文字を置きたい所をタップします。', num: 'タップした所に①②③…と順に番号を置きます。', crop: '残したい範囲をドラッグで囲み、「この範囲で切り取る」を押します。' }[F.tool]}</p><input type="file" id="fFile" accept="image/*" hidden>`;
+      <div class="ftools"><button class="sm" id="fUndo"${F.hist.length ? '' : ' disabled'}>↶ 元に戻す</button><button class="sm danger" id="fDel"${F.sel >= 0 ? '' : ' disabled'}>選んだものを消す</button>${F.sel >= 0 && ['text', 'dim'].includes((D.objs[F.sel] || {}).t) ? '<button class="sm" id="fEdT">文字を直す</button>' : ''}${F.sel >= 0 && (D.objs[F.sel] || {}).t === 'tbl' ? '<button class="sm pri" id="tbTx">表の文字を入れる</button><button class="sm" data-tbr="1">＋行</button><button class="sm" data-tbr="0">－行</button><button class="sm" data-tbc="1">＋列</button><button class="sm" data-tbc="0">－列</button>' : ''}${F.crop ? '<button class="sm pri" id="fCropGo">この範囲で切り取る</button>' : ''}<button class="sm" id="fRe">${D.base ? '写真を変える' : '写真を入れる'}</button></div>
+      <div class="cvwrap"><canvas id="fCv"></canvas></div><p class="meta">${{ sel: '書いたものをタップで選び、ドラッグで動かします。四角・丸・表は右下の■で大きさを変えます。表は中の線をドラッグで幅・高さ、選んだ表のマスをタップで文字。', arrow: 'ドラッグで矢印を引きます（指を離した所が矢じり）。', line: 'ドラッグで線を引きます。', dim: 'ドラッグで寸法線を引くと、寸法の文字を聞きます。', ell: 'ドラッグで丸を描きます。', rect: 'ドラッグで四角を描きます。', tbl: 'ドラッグで表を置く範囲を囲むと、行と列の数を聞きます。置いた表は「選ぶ・動かす」で、右下の■で大きさ、中の線で列の幅・行の高さを変えられます。もう一度タップしたマスに文字を入れられます。', text: '文字を置きたい所をタップします。', num: 'タップした所に①②③…と順に番号を置きます。', crop: '残したい範囲をドラッグで囲み、「この範囲で切り取る」を押します。' }[F.tool]}</p><input type="file" id="fFile" accept="image/*" hidden>`;
     }
   } else h += figTableEditor();
   h += `<div class="box figout"><label class="f" for="fTitle">名前（ページには出ません。一覧での見分け用）</label><input type="text" id="fTitle" value="${esc(src.title || '')}" placeholder="例：カラーの向き、トルク記録">
@@ -3689,6 +3752,9 @@ function bindFig() {
   $('#fDel').onclick = () => { if (F.sel < 0) return; figPush(); D.objs.splice(F.sel, 1); F.sel = -1; renderFig(); };
   if ($('#fEdT')) $('#fEdT').onclick = async () => { const o = D.objs[F.sel]; const s = await askText(o.t === 'dim' ? '寸法の文字' : '文字', o.s || ''); if (s == null) return; figPush(); o.s = s; renderFig(); };
   if ($('#fCropGo')) $('#fCropGo').onclick = figCrop;
+  if ($('#tbTx')) $('#tbTx').onclick = async () => { if (await tblTextDlg(D.objs[F.sel])) renderFig(); };
+  for (const b of document.querySelectorAll('[data-tbr]')) b.onclick = () => { figPush(); tblResize(D.objs[F.sel], 0, true, b.dataset.tbr === '1'); renderFig(); };
+  for (const b of document.querySelectorAll('[data-tbc]')) b.onclick = () => { figPush(); tblResize(D.objs[F.sel], 0, false, b.dataset.tbc === '1'); renderFig(); };
   const cv = $('#fCv'); const paint = temp => paintDraw(cv, D, F.img, { sel: F.sel, temp, crop: F.crop }); paint();
   const pt = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * D.W / r.width, y: (e.clientY - r.top) * D.H / r.height }; };
   let st = null;
@@ -3696,27 +3762,47 @@ function bindFig() {
     e.preventDefault(); const p = pt(e); const base = { c: F.color, lw: F.lw, fs: F.fs };
     if (F.tool === 'text') { const s = await askText('文字', ''); if (s) { figPush(); D.objs.push({ t: 'text', x: p.x, y: p.y, s, ...base }); F.sel = D.objs.length - 1; } renderFig(); return; }
     if (F.tool === 'num') { figPush(); const n = D.objs.filter(o => o.t === 'num').reduce((m, o) => Math.max(m, o.n), 0) + 1; D.objs.push({ t: 'num', x: p.x, y: p.y, n, ...base }); paint(); renderFig(); return; }
-    if (F.tool === 'sel') { const i = hitObj(D, p.x, p.y); F.sel = i; if (i < 0) { renderFig(); return; } figPush(); st = { mode: 'move', p, o: JSON.parse(JSON.stringify(D.objs[i])) }; cv.setPointerCapture(e.pointerId); paint(); return; }
+    if (F.tool === 'sel') {
+      const was = F.sel; const u = figUnit(D);
+      const g = was >= 0 && D.objs[was] ? grabAt(D.objs[was], p, u) : null;
+      if (g) { figPush(); st = { mode: g.mode, k: g.k, p, o: JSON.parse(JSON.stringify(D.objs[was])) }; cv.setPointerCapture(e.pointerId); return; }
+      const i = hitObj(D, p.x, p.y); F.sel = i; if (i < 0) { renderFig(); return; } figPush(); st = { mode: 'move', p, o: JSON.parse(JSON.stringify(D.objs[i])), again: i === was }; cv.setPointerCapture(e.pointerId); paint(); return;
+    }
     st = { mode: 'draw', p }; cv.setPointerCapture(e.pointerId);
   };
   cv.onpointermove = e => {
     if (!st) return; const p = pt(e); const dx = p.x - st.p.x, dy = p.y - st.p.y;
+    if (st.mode === 'size') { const o = D.objs[F.sel], s0 = st.o; const m = figUnit(D) * TBL_MIN; const sx = Math.sign(s0.w) || 1, sy = Math.sign(s0.h) || 1; o.w = sx * Math.max(m, Math.abs(s0.w) + sx * dx); o.h = sy * Math.max(m, Math.abs(s0.h) + sy * dy); st.moved = true; paint(); return; }
+    if (st.mode === 'col' || st.mode === 'row') {
+      const o = D.objs[F.sel], s0 = st.o, k = st.k, isR = st.mode === 'row'; const arr = isR ? 'rh' : 'cw'; const L = isR ? s0.h : s0.w; const d = (isR ? dy : dx) / L; const mn = figUnit(D) * TBL_MIN / L;
+      const a = s0[arr][k - 1], b2 = s0[arr][k]; const na = Math.max(mn, Math.min(a + b2 - mn, a + d)); o[arr][k - 1] = na; o[arr][k] = a + b2 - na; st.moved = true; paint(); return;
+    }
+    if (Math.hypot(dx, dy) > figUnit(D) * 4) st.moved = true;
     if (st.mode === 'move') { const o = D.objs[F.sel], s0 = st.o; if ('x1' in o) { o.x1 = s0.x1 + dx; o.y1 = s0.y1 + dy; o.x2 = s0.x2 + dx; o.y2 = s0.y2 + dy; } else { o.x = s0.x + dx; o.y = s0.y + dy; } paint(); return; }
     st.temp = figShape(F.tool, st.p, p, { c: F.color, lw: F.lw, fs: F.fs });
     if (F.tool === 'crop') { F.crop = { x: Math.min(st.p.x, p.x), y: Math.min(st.p.y, p.y), w: Math.abs(dx), h: Math.abs(dy) }; paint(); } else paint(st.temp);
   };
   cv.onpointerup = cv.onpointercancel = async () => {
     const s0 = st; st = null; if (!s0) return;
-    if (s0.mode === 'move') { renderFig(); return; }
+    if (s0.mode === 'move' && !s0.moved && s0.again && (D.objs[F.sel] || {}).t === 'tbl') { F.hist.pop(); const o = D.objs[F.sel]; const c = tblCellAt(o, s0.p); if (c) { await tblTextDlg(o, c); } renderFig(); return; }
+    if (s0.mode === 'move' && !s0.moved) F.hist.pop();
+    if (['move', 'size', 'col', 'row'].includes(s0.mode)) { renderFig(); return; }
     if (F.tool === 'crop') { renderFig(); return; }
     const o = s0.temp; if (!o) return; const b = objBox(o, cv.getContext('2d'), figUnit(D)); if (Math.max(b.w, b.h) < figUnit(D) * 6) { paint(); return; }
     if (o.t === 'dim') { const s = await askText('寸法の文字（例：12.9mm）', ''); o.s = s || ''; }
+    if (o.t === 'tbl') {
+      const r = await modal({ title: '表を置く', body: `<div class="row2" style="gap:12px"><div style="flex:1"><label class="f" for="f_nr">行の数</label><input type="number" id="f_nr" name="nr" min="1" max="30" value="3" inputmode="numeric"></div><div style="flex:1"><label class="f" for="f_nc">列の数</label><input type="number" id="f_nc" name="nc" min="1" max="12" value="3" inputmode="numeric"></div></div><label class="opt" style="margin-top:8px"><input type="checkbox" name="head" checked> 1行目を見出しにする</label><p class="meta">置いたあとで、大きさ・列の幅・行の高さはドラッグで変えられます。行・列もあとで足せます。</p>`, buttons: ['|', { label: 'やめる', value: null }, { label: '置く', value: 'ok', cls: 'pri' }] });
+      if (r.v !== 'ok') { paint(); return; }
+      const nr = Math.max(1, Math.min(30, +r.data.nr || 3)), nc = Math.max(1, Math.min(12, +r.data.nc || 3));
+      figPush(); D.objs.push(newTbl(s0.p, { x: s0.p.x + o.w, y: s0.p.y + o.h }, nr, nc, !!r.data.head, { c: F.color, lw: F.lw, fs: F.fs })); F.tool = 'sel'; F.sel = D.objs.length - 1; renderFig(); return;
+    }
     figPush(); D.objs.push(o); renderFig();
   };
 }
 function figShape(t, a, b, base) {
   if (['arrow', 'line', 'dim'].includes(t)) return { t, x1: a.x, y1: a.y, x2: b.x, y2: b.y, ...base };
   if (['ell', 'rect'].includes(t)) return { t, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, ...base };
+  if (t === 'tbl') return { ...newTbl(a, b, 3, 3, true, base), w: b.x - a.x, h: b.y - a.y, x: a.x, y: a.y, preview: true };
   return null;
 }
 async function askText(title, v) { const r = await modal({ title, body: fld('文字（改行もできます）', 'tx', v), buttons: ['|', { label: 'やめる', value: null }, { label: 'OK', value: 'ok', cls: 'pri' }] }); return r.v === 'ok' ? r.data.tx : null; }
