@@ -1113,8 +1113,43 @@ class CheckBook {
   }
   setTitle(p, t) {
     const old = this.title(p);
-    if (p.toc) { const e = this.tocEntries(p.toc).find(x => x.title === old); if (e) this.b.set(this.b.sheet(p.toc), e.r, 1, t, { keepNum: false }); }
+    // 目次の行は「同じ名前」→「空白・全角半角の違いだけの名前」の順で探す（見つからないと VLOOKUP が #N/A になる）
+    if (p.toc) { const es = this.tocEntries(p.toc); const e = es.find(x => x.title === old) || es.find(x => norm(x.title) === norm(old)); if (e) this.b.set(this.b.sheet(p.toc), e.r, 1, t, { keepNum: false }); }
     if (p.title) this.b.set(p.sheet, p.title.r, p.title.c, t, { keepNum: false });
+  }
+
+  // 目次に名前がなく、ページ番号（VLOOKUP）が #N/A になるページ。直し方の案（sug：目次の行）も付ける
+  tocMisses() {
+    const out = []; const by = new Map();
+    for (const p of this.pages) { if (!p.toc || !p.pnFormula || !p.title || p.sheet.hidden || p.example || !this.b.sheet(p.toc)) continue; if (!by.has(p.toc)) by.set(p.toc, []); by.get(p.toc).push(p); }
+    for (const [toc, ps] of by) {
+      const ents = this.tocEntries(toc).filter(e => e.no != null);
+      const miss = ps.filter(p => !ents.some(e => e.title === this.title(p))); if (!miss.length) continue;
+      const used = new Set(ps.map(p => this.title(p)));
+      const orphan = ents.filter(e => !used.has(e.title)); const left = new Set(orphan);
+      const pick = (p, f) => { const e = orphan.find(x => left.has(x) && f(x, norm(this.title(p)), norm(x.title))); if (e) left.delete(e); return e || null; };
+      const sug = new Map();
+      for (const p of miss) { const e = pick(p, (x, a, b) => a === b); if (e) sug.set(p, e); }
+      for (const p of miss) if (!sug.has(p)) { const e = pick(p, (x, a, b) => b.length >= 3 && (a.includes(b) || b.includes(a))); if (e) sug.set(p, e); }
+      const rest = miss.filter(p => !sug.has(p)); const restE = orphan.filter(e => left.has(e));
+      if (rest.length && rest.length === restE.length) rest.forEach((p, i) => sug.set(p, restE[i])); // 残りが同じ数なら並び順で組み合わせる
+      for (const p of miss) out.push({ p, toc, sug: sug.get(p) || null, orphan });
+    }
+    return out;
+  }
+  // 目次の行（r）の名前をページ名に合わせる。r が無いときは、前のページの次に目次の行を足す
+  fixToc(p, r) {
+    const b = this.b, tsh = b.sheet(p.toc); if (!tsh) throw new Error('目次が見つかりません'); const t = this.title(p);
+    if (r) b.set(tsh, r, 1, t, { keepNum: false });
+    else {
+      const ents = this.tocEntries(p.toc); let prev = null;
+      for (const q of this.pages) { if (q === p) break; if (q.toc !== p.toc || q.sheet.hidden || q.example) continue; const e = ents.find(x => x.title === this.title(q)); if (e) prev = e; }
+      const at = prev ? prev.r + 1 : (ents.length ? ents[0].r : 2);
+      b.shiftRows(tsh, at, 1, prev ? prev.r : (ents.length ? ents[0].r : null));
+      b.set(tsh, at, 1, t, { keepNum: false }); b.set(tsh, at, 2, prev && prev.no ? prev.no + 1 : 1);
+      this._renumberToc(p.toc);
+    }
+    this.analyze(); this.recountTotals();
   }
 
   /* ---- 項目操作 ---- */
@@ -1642,6 +1677,7 @@ function apply0(op, replay) {
     case 'delSec': res = cb.deleteSection(p, op.i); break;
     case 'move': cb.moveItem(p, op.i, op.d); break;
     case 'title': cb.setTitle(p, op.v); break;
+    case 'tocFix': cb.fixToc(p, op.r); break;
     case 'addPage': res = cb.addPage(p, op.v, op.mode, op.pos ? pageByKey(op.pos) : null); break;
     case 'addTable': res = cb.createTablePage(p, pageByKey(op.pos), op.v, op.headers, op.rows); break;
     case 'delPage': cb.deletePage(p); break;
@@ -1716,6 +1752,8 @@ function renderHome() {
   const q = S.q.trim().toLowerCase();
   const dc = cb.docCell();
   let html = `<div class="top"><div><span class="meta">文書番号</span><b>${esc(dc ? dc.value : '—')}</b></div><span class="topb"><button id="aiBtn">文章・内容チェック</button><button id="tidyBtn">そろえる</button><button id="exBtn">AIに渡す</button><button id="findBtn">検索・置換</button><button class="pri" id="addPg">＋ ページを追加</button></span></div><input class="search" id="q" type="search" placeholder="工程名・シート名で探す" value="${esc(S.q)}">`;
+  const tm = cb.tocMisses();
+  if (tm.length) html += `<div class="box" style="padding:10px 12px;margin:8px 0;border-color:var(--hi,#c62828)"><b style="font-size:15px">ページ番号が「#N/A」になるページがあります（${tm.length}件）</b><p class="meta" style="margin:4px 0 6px">ページ名が目次に無いため、Excelでページ番号を出せません：${tm.map(m => '「' + esc(short(cb.title(m.p), 24)) + '」').join('、')}</p><button class="pri sm" id="tocFix">目次を合わせて直す</button></div>`;
   for (const g of order) {
     const ps = groups[g].filter(p => !q || (cb.title(p) + ' ' + p.sheet.name).toLowerCase().includes(q)); if (!ps.length) continue;
     const gc = ps.find(p => p.cover && isNumbered(p)); const canOrd = !q && gc && groupUnits(gc.cover).length >= 2;
@@ -1723,6 +1761,7 @@ function renderHome() {
   }
   $('#main').innerHTML = html;
   $('#addPg').onclick = () => addPageDialog();
+  if ($('#tocFix')) $('#tocFix').onclick = () => tocFixDlg();
   $('#aiBtn').onclick = () => openAi(null);
   $('#q').oninput = e => { S.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   for (const b of document.querySelectorAll('.ordbtn')) b.onclick = () => openOrder(b.dataset.cover);
@@ -1938,6 +1977,31 @@ const UNIT_EQ = [[/^(ミリ|ﾐﾘ)$/, 'mm'], [/^(センチ)$/, 'cm'], [/^(ヶ�
 const toks = s => { const t = String(s || '').normalize('NFKC').replace(/[〇一二三四五六七八九十百千]+(?=\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|箇|段|列|組|式|対|台|セット))/g, kanNum);
   return (t.match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*(?:\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|段|列|組|式|対|台|セット|ミリ|センチ|キロ|度|秒|分|時間))?/g) || [])
     .map(x => { const m = /^(.*?\d[A-Za-z0-9.\-\/φ×°~～]*)\s*(\D*)$/.exec(x); if (!m || !m[2]) return x; let u = m[2]; for (const [re, v] of UNIT_EQ) if (re.test(u)) u = v; return m[1] + u; }).sort().join('|'); };
+/* ---- 目次とページ名のずれ（ページ番号が #N/A）を直す ---- */
+async function tocFixDlg() {
+  const cb = S.cb; const ms = cb.tocMisses(); if (!ms.length) { toast('直すところはありません'); return; }
+  let body = '<p class="meta">ページ番号は、目次の中からページ名を探して出しています。名前が1文字でも違うと「#N/A」になります。目次のどの行をこのページにするか選んでください。</p>';
+  ms.forEach((m, k) => {
+    const o = m.orphan.map(e => `<option value="${e.r}"${m.sug && m.sug.r === e.r ? ' selected' : ''}>目次 ${e.no}番「${esc(short(e.title, 22))}」の名前を変える</option>`).join('');
+    body += `<div class="box" style="padding:8px 12px;margin:8px 0"><b>${esc(cb.title(m.p))}</b><br><small class="meta">シート：${esc(m.p.sheet.name.trim())}</small><select id="tf${k}" name="tf${k}" style="margin-top:6px">${o}<option value="add"${!m.sug ? ' selected' : ''}>目次に新しく行を足す（前のページの次）</option><option value="">直さない</option></select></div>`;
+  });
+  body += '<p class="meta">「名前を変える」は、目次の名前をこのページの名前に書き換えます。ページの順番は変わりません。</p>';
+  const r = await modal({ title: 'ページ番号を直す', body, buttons: ['|', { label: 'やめる', value: null }, { label: '直す', value: 'ok', cls: 'pri' }] });
+  if (r.v !== 'ok') return; const vals = ms.map((m, k) => r.data['tf' + k]);
+  const ren = [], add = [];
+  ms.forEach((m, k) => { const v = vals[k]; if (v === 'add') add.push(m); else if (v) ren.push({ m, r: +v }); });
+  if (new Set(ren.map(x => x.r)).size !== ren.length) { toast('同じ目次の行を2つのページに選んでいます'); return; }
+  if (!ren.length && !add.length) return;
+  busy(true); await tick();
+  try {
+    const one = (p, rr) => { const op = { t: 'tocFix', key: key(p), r: rr, info: { kind: 'ページ番号修正', title: cb.title(p), label: '', toc: p.toc } }; apply(op, false); S.ops.push(op); };
+    for (const x of ren) one(x.m.p, x.r); // 先に名前の書き換え（行がずれない）
+    for (const m of add) { const p = S.cb.pages.find(q => q.sheet === m.p.sheet && q.start === m.p.start) || m.p; one(p, null); }
+    toast((ren.length + add.length) + 'ページのページ番号を直しました');
+  } catch (e) { console.error(e); toast('うまくできませんでした：' + e.message); try { await rebuild(); } catch (e2) { console.error(e2); } }
+  persistOps(); busy(false); render();
+}
+
 /* ---------- 文章・内容チェック ---------- */
 const LV = { '要確認': 'hi', '注意': 'md', '提案': 'lo' };
 const LV_ORDER = { hi: 0, md: 1, lo: 2, ed: 3 };
@@ -3767,7 +3831,7 @@ function renderExport() {
 }
 
 /* ---------- 保存 ---------- */
-const KIND = { '図追加': '図追加', '図変更': '図変更', '図削除': '図削除', '簡易表追加': '簡易表追加', '簡易表削除': '簡易表削除', '移動': 'チェック項目移動', 'ページ順番変更': 'ページ順番変更', '文言修正': '文言修正', '追加': 'チェック項目追加', '変更': 'チェック項目変更', '削除': 'チェック項目削除', 'ページ追加': 'ページ追加', 'ページ削除': 'ページ削除', 'ページ名変更': 'ページ名変更', '大項目追加': '大項目追加', '大項目削除': '大項目削除', '大項目名変更': '大項目名変更' };
+const KIND = { '図追加': '図追加', '図変更': '図変更', '図削除': '図削除', '簡易表追加': '簡易表追加', '簡易表削除': '簡易表削除', '移動': 'チェック項目移動', 'ページ順番変更': 'ページ順番変更', '文言修正': '文言修正', '追加': 'チェック項目追加', '変更': 'チェック項目変更', '削除': 'チェック項目削除', 'ページ追加': 'ページ追加', 'ページ削除': 'ページ削除', 'ページ名変更': 'ページ名変更', '大項目追加': '大項目追加', '大項目削除': '大項目削除', '大項目名変更': '大項目名変更', 'ページ番号修正': 'ページ番号修正' };
 function revEntries() {
   const m = new Map();
   for (const o of S.ops) {
@@ -3912,6 +3976,7 @@ function preSaveIssues() {
     if (x.t !== 'chg') continue; const fs = ['item', 'std'].filter(f => toks(x.a[f]) !== toks(x.b[f])); if (!fs.length) continue;
     out.push({ lv: 'md', kind: '数字・単位が変わった', p: c.p, i: itemIndexAt(c.p, x.br), no: x.b.no, f: fs[0], a: x.a[fs[0]], b: x.b[fs[0]] });
   }
+  for (const m of S.cb.tocMisses()) out.push({ lv: 'hi', kind: 'ページ番号が #N/A（目次に名前がない）', p: m.p, i: null, no: '', text: `目次「${m.toc}」に「${S.cb.title(m.p)}」がありません。一覧画面の「直す」で目次を合わせられます` });
   // 同じ目次の中でページ番号が重なっていないか
   const seen = new Map();
   for (const p of S.cb.pages) { if (p.sheet.hidden || p.example || !p.pn) continue; const no = S.cb.pageNo(p); if (!no) continue; const lb = label(p); if (seen.has(lb)) out.push({ lv: 'md', kind: 'ページ番号が重なっている', p, i: null, no: '', text: `${lb}（「${S.cb.title(seen.get(lb))}」と同じ番号）` }); else seen.set(lb, p); }
