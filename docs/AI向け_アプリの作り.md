@@ -170,7 +170,8 @@ Excel(.xlsx) ──JSZip──▶ Book（XML の部品を読む・書く）
 
 ## 7. AI 機能の作り（05_check.js）
 
-- `aiPrompt(targets, mode, refs)` が依頼文を作る。mode：`text`（文章の見直し）／`content`（内容チェック）／`both`／`drawing`（図面と照査）。
+- `aiPrompt(targets, mode, refs)` が依頼文を作る。mode：`text`（文章の見直し）／`content`（内容チェック）／`both`／`drawing`（図面と照査）／`propose`（図面から項目を提案）。
+- `propose`：`proposePrompt(tg)` がページに P1・P2… の記号を付けて送り、AI は `{"drawings":[], "proposals":[{page,after,level,item,std,basis}]}`（after は項目 id／"top"／"end"）で返す。`buildProps` で `{key, i}`（i は「この項目の下」、−1 で先頭）にし、`showProps` で入れるページ・場所を選び直せる。`runPropAdds` は `add` op を下の行から順に入れる（同じ場所なら案の順に並ぶよう後ろから）。□□ が残る案は追加させない。
 - 対象は `{id, page, no, item, std}` の配列。AI には **JSON だけ** で返させる：
   `{"items":[{id,item,std,note}], "findings":[{ids,level,type,msg,fix:{id,item,std,add,delete}}], "tags":{安全:[],重要工程:[],品質:[],記録:[]}}`
 - 守らせるルール：数字・品番・図面番号・ねじサイズ・単位は変えない／書かれていない作業や数値を足さない／分からない数値は「□□」。
