@@ -183,9 +183,13 @@ async function rowMenu(p, r) {
 /* ---- ページ操作 ---- */
 async function pageMenu() {
   const p = pageByKey(S.pageKey); const cb = S.cb;
-  const r = await modal({ title: 'ページ操作', body: `<p class="meta">${esc(cb.title(p))}（${esc(label(p))}）</p><p class="meta">追加したページは目次・ページ番号・総ページ数を自動で振り直します。${p.sheet.pages.length > 1 ? '新しいページはこのシートの最後のページの次に入ります。' : ''}</p>`, buttons: [...(p.cols ? [{ label: '文章・内容チェック', value: 'ai' }] : []), { label: '＋ ページ追加', value: 'blank' }, ...(p.title ? [{ label: '名前を変更', value: 'title' }] : []), { label: 'ページ削除', value: 'del' }, '|', { label: '閉じる', value: null }] });
+  const r = await modal({ title: 'ページ操作', body: `<p class="meta">${esc(cb.title(p))}（${esc(label(p))}）</p><p class="meta">追加したページは目次・ページ番号・総ページ数を自動で振り直します。${p.sheet.pages.length > 1 ? '新しいページはこのシートの最後のページの次に入ります。' : ''}</p>`, buttons: [...(p.cols ? [{ label: '文章・内容チェック', value: 'ai' }, { label: '項目の番号を振り直す', value: 'renum' }] : []), { label: '＋ ページ追加', value: 'blank' }, ...(p.title ? [{ label: '名前を変更', value: 'title' }] : []), { label: 'ページ削除', value: 'del' }, '|', { label: '閉じる', value: null }] });
   if (!r.v) return;
   if (r.v === 'ai') return openAi(p);
+  if (r.v === 'renum') {
+    const ok = await ask('項目の番号を振り直す', 'このページの項目の番号を 1, 2, 3… と続けて振り直します。大項目の下は 1 から始めます。ページの最初の番号（前のページからの続き番号）はそのままです。番号の空いた所も詰めます。', '振り直す'); if (!ok) return;
+    await run({ t: 'renumItems', key: key(p) }, { kind: '変更' }); toast('番号を振り直しました'); return;
+  }
   if (r.v === 'blank' || r.v === 'copy') { return addPageDialog(p); }
   if (false) {
     const base = cb.title(p).replace(/[(（]\d+[)）]$/, '');
