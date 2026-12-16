@@ -1162,9 +1162,8 @@ class CheckBook {
     const b = this.b; const toc = this.tocOf[cover]; const tsh = toc ? b.sheet(toc) : null;
     const ents = tsh ? this.tocEntries(toc).filter(e => e.no != null) : [];
     const used = new Set(); const take = f => { const e = ents.find(x => !used.has(x) && f(x)); if (e) used.add(e); return e || null; };
-    // ページ：表紙のシートを先頭に、あとはタブの順番（＝this.pages の順番）
+    // ページ：タブの順番（＝this.pages の順番）で集める。並びは下で、今の目次の番号を優先して決める
     let ps = this.pages.filter(p => p.cover === cover && !p.example && p.pn && !p.lead);
-    ps = [...ps.filter(p => this.isCover(p.sheet)), ...ps.filter(p => !this.isCover(p.sheet))];
     const ent = new Map();
     if (tsh) {
       for (const p of ps) { const t = this.title(p); const e = take(x => x.title === t); if (e) ent.set(p, e); }
@@ -1175,6 +1174,11 @@ class CheckBook {
       for (const p of ps) if (!ent.has(p) && !p.pnFormula) { const v = +b.val(p.sheet, p.pn.r, p.pn.c); const e = v ? take(x => x.no === v) : null; if (e) ent.set(p, e); }
       ps = ps.filter(p => !p.sheet.hidden || ent.has(p)); // 非表示のシートは目次にあるときだけ数える
     } else ps = ps.filter(p => !p.sheet.hidden);
+    // 並び順：今の番号（目次の番号・直接書かれた番号）があるページはその番号の順。
+    // 番号の無いページ（新しく足したページなど）は、タブで1つ前のページのすぐ後ろ。表紙が途中にある（L72の【大物SA】【本機】など）場合もそのまま
+    { let last = 0, k = 0; const key = new Map();
+      for (const p of ps) { const e = ent.get(p); const v = e ? e.no : (!p.pnFormula ? parseFloat(b.val(p.sheet, p.pn.r, p.pn.c)) : NaN); if (v > 0) { last = v; k = 0; key.set(p, v); } else key.set(p, last + 0.001 * (++k)); }
+      ps = ps.map((p, i) => ({ p, i })).sort((x, y) => key.get(x.p) - key.get(y.p) || x.i - y.i).map(x => x.p); }
     const orphan = ents.filter(e => !used.has(e));
     const dropSet = drop || new Set(); const keep = orphan.filter(e => !dropSet.has(e.r));
     // 残す目次の行は、元の番号の位置に置く（元の番号より小さいページの後ろ）
