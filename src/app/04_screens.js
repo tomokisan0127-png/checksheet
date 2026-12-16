@@ -257,7 +257,7 @@ const toks = s => { const t = String(s || '').normalize('NFKC').replace(/[〇一
   return (t.match(/[A-Za-z0-9.\-\/φ×°~～]*\d[A-Za-z0-9.\-\/φ×°~～]*(?:\s*(?:本|個|枚|箇所|ヶ所|ケ所|か所|カ所|ヵ所|回|点|周|山|穴|段|列|組|式|対|台|セット|ミリ|センチ|キロ|度|秒|分|時間))?/g) || [])
     .map(x => { const m = /^(.*?\d[A-Za-z0-9.\-\/φ×°~～]*)\s*(\D*)$/.exec(x); if (!m || !m[2]) return x; let u = m[2]; for (const [re, v] of UNIT_EQ) if (re.test(u)) u = v; return m[1] + u; }).sort().join('|'); };
 /* ---- ページ番号の振り直し ---- */
-const groupName = cover => { const p = S.cb.pages.find(x => x.cover === cover && x.toc); const t = p ? p.toc.replace(/目次/, '').trim() : ''; return (t || cover.split('!')[0].replace(/表紙|【|】/g, '').trim() || 'チェックシート') + ' チェックシート'; };
+const groupName = cover => { const sn = cover.split('!')[0].replace(/^'|'$/g, ''); const m = /【(.+?)】/.exec(sn); if (m) return m[1] + ' チェックシート'; return S.cb.numberGroups().length > 1 ? sn + ' のページ' : 'チェックシート全体'; };
 function numberIssues() {
   const cb = S.cb; const out = [];
   for (const c of cb.numberGroups()) {
@@ -271,7 +271,7 @@ function numberIssues() {
 }
 async function renumDlg() {
   const cb = S.cb; const gs = numberIssues(); if (!gs.length) { toast('ページ番号はそろっています'); return; }
-  let body = '<p class="meta">シートのタブの順番どおりに、1 から番号を振り直します。目次・各ページの番号・総ページ数（「/22」）もそろえます。</p>';
+  let body = '<p class="meta">今の目次の順番のまま、1 から番号を詰めて振り直します。目次・各ページの番号・総ページ数（「/22」など）もそろえます。</p>';
   gs.forEach((g, gi) => {
     const P = g.P; body += `<h4 style="margin:12px 0 4px">${esc(g.name)}（${P.n}ページになります）</h4>`;
     if (P.orphan.length) body += `<p class="meta" style="margin:4px 0">どのページにも無い目次の行です。番号が抜ける原因なので、ふつうは消します（残すと、その番号は空いたままです）。</p>` + P.orphan.map(e => `<label class="opt"><input type="checkbox" name="d${gi}_${e.r}" checked> <span>目次 ${e.no}番「${esc(short(e.title, 30))}」を消す</span></label>`).join('');
