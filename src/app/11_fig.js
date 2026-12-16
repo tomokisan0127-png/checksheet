@@ -5,12 +5,11 @@ const NUMS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 const newFigId = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 function figBlank(kind) {
   return { id: newFigId(), kind: kind || 'draw', title: '', pct: 100, align: 'center',
-    draw: { base: null, W: 1200, H: 800, objs: [] },
-    table: { colW: [1, 3, 2, 2], rows: [[{ v: 'No' }, { v: '項目' }, { v: '基準' }, { v: '結果' }], [{ v: '1' }, { v: '' }, { v: '' }, { v: '' }], [{ v: '2' }, { v: '' }, { v: '' }, { v: '' }], [{ v: '3' }, { v: '' }, { v: '' }, { v: '' }]], head: true, fs: 'm', rowH: 'm' } };
+    draw: { base: null, W: 1200, H: 800, objs: [] } };
 }
 async function openFig(p, block) {
   let src = null;
-  if (block) src = await figSourceOf(p, block);
+  if (block) src = fixOldTable(await figSourceOf(p, block));
   S.fig = { key: key(p), name: block ? block.name : null, src: src || figBlank(), tool: 'arrow', color: '#e53935', lw: 2, fs: 2, sel: -1, hist: [], tsel: new Set(), crop: null };
   if (S.fig.src.draw.base) await figLoadBase(S.fig.src.draw.base);
   S.view = 'fig'; render(); scrollTo(0, 0);
@@ -21,7 +20,7 @@ async function figSourceOf(p, block) {
   let meta = {}; try { meta = JSON.parse((pic.descr || '').replace(/^CSFIG:/, '')); } catch (e) { }
   if (meta.id) { try { const s = await DB.get('fig:' + meta.id); if (s) return s; } catch (e) { } }
   const src = figBlank(meta.kind || 'draw'); Object.assign(src, { id: meta.id || newFigId(), title: meta.title || '', pct: meta.pct || 100, align: meta.align || 'center' });
-  if (meta.kind === 'table' && meta.table) { src.table = meta.table; return src; }
+  if (meta.kind === 'table' && meta.table) { src.kind = 'table'; src.table = meta.table; return fixOldTable(src); }      // 前の「表（絵）」
   // 別の端末で作った図：貼ってある絵を下絵にして、上から書き足す
   const bytes = await S.bk.mediaBytes(pic.media); if (!bytes) return src;
   const url = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(new Blob([bytes], { type: /\.png$/i.test(pic.media) ? 'image/png' : 'image/jpeg' })); });
@@ -39,14 +38,14 @@ async function fileToBase(file) {
     return { url: c.toDataURL('image/jpeg', 0.88), W: c.width, H: c.height };
   } finally { URL.revokeObjectURL(url); }
 }
-function figPush() { const F = S.fig; F.hist.push(JSON.stringify({ draw: { ...F.src.draw }, table: F.src.table })); if (F.hist.length > 40) F.hist.shift(); }
-function figUndo() { const F = S.fig; const h = F.hist.pop(); if (!h) return; const o = JSON.parse(h); F.src.draw = o.draw; F.src.table = o.table; F.sel = -1; if (F.src.draw.base) figLoadBase(F.src.draw.base).then(renderFig); else { F.img = null; renderFig(); } }
+function figPush() { const F = S.fig; F.hist.push(JSON.stringify({ draw: F.src.draw })); if (F.hist.length > 40) F.hist.shift(); }
+function figUndo() { const F = S.fig; const h = F.hist.pop(); if (!h) return; const o = JSON.parse(h); F.src.draw = o.draw; F.sel = -1; if (F.src.draw.base) figLoadBase(F.src.draw.base).then(renderFig); else { F.img = null; renderFig(); } }
 
 /* ---- 描画 ---- */
 function figUnit(D) { return Math.max(D.W, D.H) / 600; }
 function drawArrowHead(x, x1, y1, x2, y2, s) { const a = Math.atan2(y2 - y1, x2 - x1); x.beginPath(); x.moveTo(x2, y2); x.lineTo(x2 - s * Math.cos(a - 0.45), y2 - s * Math.sin(a - 0.45)); x.lineTo(x2 - s * Math.cos(a + 0.45), y2 - s * Math.sin(a + 0.45)); x.closePath(); x.fill(); }
 function drawObj(x, o, u) {
-  const lw = u * [0, 1.6, 2.8, 4.4][o.lw || 2]; const fs = u * [0, 11, 16, 24][o.fs || 2];
+  const lw = u * [0, 1.6, 2.8, 4.4][o.lw || 2]; const fs = u * (o.fz || [0, 11, 16, 24][o.fs || 2]);      // fz：表を作ったときに決めた文字の大きさ（字小・中・大を押すと消える）
   x.strokeStyle = o.c; x.fillStyle = o.c; x.lineWidth = lw; x.lineCap = 'round'; x.lineJoin = 'round';
   const halo = (fn) => { if (o.c === '#ffffff' || o.c === '#f5b400') { x.save(); x.strokeStyle = 'rgba(0,0,0,.55)'; x.lineWidth = lw + u * 1.6; fn(); x.restore(); } fn(); };
   if (o.t === 'line' || o.t === 'arrow' || o.t === 'dim') {
@@ -140,46 +139,122 @@ async function tblTextDlg(o, focus) {
   figPush(); o.cells = o.cells.map((row, i) => row.map((v, j) => r.data[`c${i}_${j}`] ?? v)); o.head = !!r.data.head; return true;
 }
 
-/* ---- 表を絵にする ---- */
-function tableCanvas(T) {
-  const W = 1400, fs = { s: 24, m: 28, l: 34 }[T.fs || 'm'], pad = fs * 0.35, lh = fs * 1.3;
-  const minH = { s: 1.6, m: 2.1, l: 2.8 }[T.rowH || 'm'] * fs;
-  const cols = T.colW.length; const sum = T.colW.reduce((a, b) => a + b, 0); const cw = T.colW.map(w => W * w / sum); const cx = [0]; cw.forEach((w, i) => cx.push(cx[i] + w));
-  const c = document.createElement('canvas'); const x = c.getContext('2d'); x.font = `${fs}px "BIZ UDPゴシック","Hiragino Sans",sans-serif`;
-  const wrap = (s, w) => { const out = []; for (const para of String(s || '').split('\n')) { let line = ''; for (const ch of para) { if (x.measureText(line + ch).width > w && line) { out.push(line); line = ch; } else line += ch; } out.push(line); } return out; };
-  const rows = T.rows; const rh = rows.map((r, i) => { let h = minH; r.forEach((cell, j) => { if (!cell || cell.hide) return; const cs = cell.cs || 1; const w = cx[Math.min(cols, j + cs)] - cx[j] - pad * 2; x.font = `${cell.b || (T.head && i === 0) ? 700 : 400} ${fs}px sans-serif`; const n = wrap(cell.v, w).length; if ((cell.rs || 1) === 1) h = Math.max(h, n * lh + pad * 2); }); return Math.ceil(h); });
-  const ry = [0]; rh.forEach((h, i) => ry.push(ry[i] + h));
-  c.width = W + 4; c.height = ry[rows.length] + 4; x.translate(2, 2);
-  x.fillStyle = '#fff'; x.fillRect(-2, -2, c.width, c.height);
-  rows.forEach((r, i) => r.forEach((cell, j) => {
-    if (!cell || cell.hide) return; const cs = cell.cs || 1, rs = cell.rs || 1;
-    const X = cx[j], Y = ry[i], Wc = cx[Math.min(cols, j + cs)] - X, Hc = ry[Math.min(rows.length, i + rs)] - Y;
-    const fill = cell.f || (T.head && i === 0 ? '#ccf2ff' : null); if (fill) { x.fillStyle = fill; x.fillRect(X, Y, Wc, Hc); }
-    x.strokeStyle = '#000'; x.lineWidth = 2; x.strokeRect(X, Y, Wc, Hc);
-    const bold = cell.b || (T.head && i === 0); x.font = `${bold ? 700 : 400} ${fs}px "BIZ UDPゴシック","Hiragino Sans",sans-serif`; x.fillStyle = cell.c || '#000'; x.textBaseline = 'top';
-    const lines = wrap(cell.v, Wc - pad * 2); const th = lines.length * lh; const al = cell.al || (T.head && i === 0 ? 'center' : (/^\d+$/.test(cell.v || '') ? 'center' : 'left'));
-    lines.forEach((l, k) => { const tw = x.measureText(l).width; const tx = al === 'center' ? X + (Wc - tw) / 2 : al === 'right' ? X + Wc - pad - tw : X + pad; x.fillText(l, tx, Y + (Hc - th) / 2 + k * lh + fs * 0.12); });
-  }));
-  return c;
+/* ---- 表を図の中に作る（配線図から AI で作った表・前の「表（絵）」の作り直しで共通） ----
+   cells：[[文字]]（1行目が見出しなら head）。行が多いときは表を横に並べて分ける */
+function tblFigure(cells, head) {
+  const hd = head && cells.length ? [cells[0]] : [], body = head ? cells.slice(1) : cells.slice(), nc = Math.max(1, ...cells.map(r => r.length));
+  const pad = r => Array.from({ length: nc }, (_, j) => String(r[j] ?? ''));
+  const vw = s => { let w = 0; for (const ch of String(s)) w += /[\x20-\x7e]/.test(ch) ? 0.58 : 1; return w; };
+  const need = Array.from({ length: nc }, (_, j) => Math.max(2.4, ...cells.map(r => vw(r[j] ?? ''))) + 1.1), ns = need.reduce((a, b) => a + b, 0);
+  // 文字が1行でマスに入る大きさにする。行が多くて縦に長くなるときは、表を横に並べて分ける（絵の縦が横より長くならないように）
+  const TW = 1400, gap = 50; let best = null;
+  for (let k = 1; k <= 4; k++) {
+    const n = Math.ceil(body.length / k), W = TW * k + gap * (k + 1), u = W / 600, fz = Math.min(16, TW / (ns * 1.3 * u)), rh = fz * 1.3 * u * 1.75, H = (n + hd.length) * rh + gap * 2;
+    best = { k, n, W, H, fz, rh }; if (H <= W) break;
+  }
+  const { k, n, W, H, fz, rh } = best, parts = [];
+  for (let i = 0; i < k; i++) parts.push(hd.concat(body.slice(i * n, i * n + n)).map(pad));
+  const objs = parts.filter(cs => cs.length > hd.length || k === 1).map((cs, i) => ({ t: 'tbl', x: gap + i * (TW + gap), y: gap, w: TW, h: cs.length * rh, cw: need.map(x => x / ns), rh: Array(cs.length).fill(1 / cs.length), cells: cs, head: !!hd.length, c: '#111111', lw: 1, fs: 2, fz }));
+  return { base: null, blank: true, W: Math.round(W), H: Math.round(Math.max(H, 200)), objs };
+}
+// 前の「表（絵）」の元データ → 図の中の表に作り直す（結合・色は外れる）
+function tableToDraw(T) {
+  const cells = (T.rows || []).map(r => r.map(c => (!c || c.hide) ? '' : String(c.v || '')));
+  return tblFigure(cells.length ? cells : [['']], !!T.head);
+}
+function fixOldTable(src) { if (src && src.kind === 'table') { if (src.table) src.draw = tableToDraw(src.table); src.kind = 'draw'; delete src.table; } return src; }
+
+/* ---- 配線図から表を作る（AI に配線図を見てもらい、表の中身を作る） ---- */
+async function openWire(p) {
+  const src = figBlank(); src.title = '';
+  S.fig = { key: key(p), name: null, src, tool: 'sel', color: '#111111', lw: 1, fs: 2, sel: -1, hist: [], tsel: new Set(), crop: null, wire: { imgs: [], memo: '', chk: true } };
+  S.view = 'fig'; render(); scrollTo(0, 0);
+}
+function wirePrompt(W) {
+  const p = pageByKey(S.fig.key), n = W.imgs.length;
+  return `あなたは工作機械の組立職場で、組立チェックシートに入れる「表」を作るのを手伝います。
+添付の画像は配線図です（${W.imgs.map((_, i) => '配線図' + '①②③'[i]).join('・')}）。よく見て、下のルールで表を作ってください。
+
+【入れるページ】${p ? S.cb.title(p) : ''}
+【メモ・決まり】
+${W.memo.trim() || '（なし）'}
+
+【ルール】
+1. 配線図から、機器（センサー・スイッチ・端子台・コネクタなど）ごとの線番・線の色・接続先などを読み取り、1行＝1件の表にする。
+2. どんな列にするかはメモに合わせる。メモに無ければ、作業者が配線・確認に使いやすい列にする（例：機器・線番・色・接続先）。
+3. メモに色や位置の決まり（例：接点の左上が青線）があれば、それに従って線番をあてはめる。
+4. 図面に書かれている文字・番号はそのまま写す。書かれていない線番・色・数値を作らない。読めない所・自信がない所は「?」にして notes に書く。
+5. 列は8列まで、行は60行まで。1マスは短く（8字くらいまで）。チェック欄（✓を書く列）はツールで足すので入れない。
+6. 答えは次のJSONだけを \`\`\`json で囲んで返してください。
+{"title":"表の名前（例：ダストカート設置確認 配線）","head":["",""],"rows":[["",""]],"notes":[""]}`;
+}
+async function wireImgFiles(W) {
+  const out = [];
+  for (const [i, im] of W.imgs.entries()) { const r = await fetch(im.url); const b = await r.blob(); out.push(new File([b], `配線図${'①②③'[i]}.jpg`, { type: 'image/jpeg' })); }
+  return out;
+}
+function wireParse(t) {
+  t = String(t || '').trim(); const m = t.match(/```(?:json)?\s*([\s\S]*?)```/); if (m) t = m[1];
+  const i = t.indexOf('{'), j = t.lastIndexOf('}'); if (i < 0 || j < i) throw new Error('答えの中に表（JSON）が見つかりません');
+  const d = JSON.parse(t.slice(i, j + 1)), cell = v => String(v ?? '').replace(/\s*\n\s*/g, ' ').trim();
+  let head = Array.isArray(d.head) ? d.head.map(cell) : [], rows = (Array.isArray(d.rows) ? d.rows : []).filter(Array.isArray).map(r => r.map(cell)).filter(r => r.some(x => x));
+  const nc = Math.min(8, Math.max(head.length, ...rows.map(r => r.length), 0)); if (!nc || !rows.length) throw new Error('表の行が入っていません');
+  const pad = r => Array.from({ length: nc }, (_, k) => r[k] || '');
+  return { title: cell(d.title), head: pad(head), rows: rows.slice(0, 60).map(pad), notes: (Array.isArray(d.notes) ? d.notes : []).map(cell).filter(Boolean) };
+}
+function renderWire() {
+  const F = S.fig, W = F.wire;
+  return `<div class="ck">
+  <p class="meta">配線図の写真をAI（Claudeなど）に見てもらい、線番・色などの表を作ってもらいます。できた表は、このあと図の中で直してからページに入れます。</p>
+  <h3><span class="stp">1</span>配線図の写真（3枚まで）</h3><div class="box"><div class="wimgs">${W.imgs.map((im, i) => `<div class="wimg"><img src="${im.url}" alt="配線図${'①②③'[i]}"><span>配線図${'①②③'[i]}</span><button class="sm danger" data-wdel="${i}">外す</button></div>`).join('')}</div>
+    ${W.imgs.length < 3 ? '<div class="row2"><button id="wAdd">📷 配線図を撮る・選ぶ</button></div>' : ''}<p class="meta">見たい所が小さいときは、拡大した画面を撮ると読み取りが正確になります。</p><input type="file" id="wFile" accept="image/*" multiple hidden></div>
+  <h3><span class="stp">2</span>メモ・決まり（あれば）</h3><div class="box"><textarea id="wMemo" rows="4" style="width:100%;box-sizing:border-box" placeholder="例：SQ661〜SQ666の線を圧着する。接点の左上が青線、右上が青白、左下が茶、右下が茶白。センサーごとに色と線番の表にしたい。">${esc(W.memo)}</textarea>
+    <label class="opt"><input type="checkbox" id="wChk"${W.chk ? ' checked' : ''}> 右はしに「確認」の列（✓を書く欄）を付ける</label></div>
+  <h3><span class="stp">3</span>AIに頼む</h3><div class="box">
+    <div class="row2"><button class="pri" id="wCopy"${W.imgs.length ? '' : ' disabled'}>依頼文をコピー</button>${navigator.share ? `<button id="wShare"${W.imgs.length ? '' : ' disabled'}>📤 配線図の画像をAIアプリに送る</button>` : ''}<button id="wSave"${W.imgs.length ? '' : ' disabled'}>💾 画像を保存</button></div>
+    <p class="meta">AIの画面に依頼文を貼り付け、配線図の画像を添付して送ってください。</p></div>
+  <h3><span class="stp">4</span>AIの答えを読み込む</h3><div class="box">
+    <p class="meta">返ってきた答えを全部コピーして、下に貼り付けてください。</p>
+    <textarea id="wAns" rows="4" style="width:100%;box-sizing:border-box" placeholder="ここに貼り付け"></textarea>
+    <div class="row2"><button class="pri" id="wRead">表を作る</button></div></div></div>`;
+}
+function bindWire() {
+  const F = S.fig, W = F.wire;
+  $('#wMemo').oninput = e => { W.memo = e.target.value; };
+  $('#wChk').onchange = e => { W.chk = e.target.checked; };
+  if ($('#wAdd')) $('#wAdd').onclick = () => $('#wFile').click();
+  $('#wFile').onchange = async e => { busy(true); try { for (const f of [...e.target.files]) { if (W.imgs.length >= 3) break; const b = await fileToBase(f); W.imgs.push(b); } } catch (err) { toast(err.message); } busy(false); renderFig(); };
+  for (const b of document.querySelectorAll('[data-wdel]')) b.onclick = () => { W.imgs.splice(+b.dataset.wdel, 1); renderFig(); };
+  $('#wCopy').onclick = async () => { try { await navigator.clipboard.writeText(wirePrompt(W)); toast('コピーしました。AIに貼り付けて、配線図の画像も添付してください'); } catch (e) { await modal({ title: '依頼文', body: `<p class="meta">自動でコピーできませんでした。下の文を長押しでコピーしてください。</p><textarea rows="10" style="width:100%">${esc(wirePrompt(W))}</textarea>`, buttons: ['|', { label: '閉じる', cls: 'pri' }] }); } };
+  if ($('#wShare')) $('#wShare').onclick = async () => { try { const files = await wireImgFiles(W); if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files, title: '配線図' }); else toast('この端末は画像の共有に対応していません。「画像を保存」を使ってください'); } catch (e) { if (e.name !== 'AbortError') toast('送れませんでした。「画像を保存」を使ってください'); } };
+  $('#wSave').onclick = async () => { for (const f of await wireImgFiles(W)) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(r => setTimeout(r, 400)); } };
+  $('#wRead').onclick = async () => {
+    let d; try { d = wireParse($('#wAns').value); } catch (e) { toast('読み込めませんでした：' + e.message); return; }
+    const head = d.head.slice(), rows = d.rows.map(r => r.slice());
+    if (W.chk && !head.some(h => /確認|チェック/.test(h))) { head.push('確認'); rows.forEach(r => r.push('')); }
+    const src = F.src; src.kind = 'draw'; src.draw = tblFigure([head].concat(rows), true); src.title = d.title || src.title || '配線の表';
+    F.img = null; F.hist = []; F.tool = 'sel'; F.sel = -1; F.wire = null; renderFig(); scrollTo(0, 0);
+    await modal({ title: '表を作りました', body: `<p>${rows.length}行の表を作りました。マスをタップすると文字を直せます。中の線をドラッグすると、列の幅を変えられます。</p>${d.notes.length ? `<p class="meta"><b>AIからのメモ（確かめてください）</b></p>${d.notes.map(n => `<p class="meta">・${esc(n)}</p>`).join('')}` : ''}<p class="meta">AIの読み取りは間違えることがあります。図面と見比べてから「このページに入れる」を押してください。</p>`, buttons: ['|', { label: 'わかった', cls: 'pri' }] });
+  };
 }
 
 /* ---- 画面 ---- */
 function renderFig() {
   setHeader(); $('#ttl').textContent = S.fig.name ? '図・表を直す' : '図・表を作る';
   const F = S.fig, src = F.src, D = src.draw;
-  const kt = (v, l) => `<button data-fk="${v}" aria-pressed="${src.kind === v}">${l}</button>`;
-  let h = `<div class="tabs">${kt('draw', '図（写真・図面）')}${kt('table', '表')}</div>`;
+  if (F.wire) { $('#ttl').textContent = '配線図から表を作る'; $('#main').innerHTML = renderWire(); bindWire(); return; }
+  let h = '';
   if (src.flattened) h += '<p class="meta">別の端末で作った図なので、貼ってある絵を下絵にして書き足す形になります（前の矢印などは動かせません）。</p>';
-  if (src.kind === 'draw') {
+  {
     if (!D.base && !D.blank) {
-      h += `<div class="figstart"><button class="pri" id="fPhoto">📷 写真を撮る・選ぶ</button><button id="fBlank">白紙に描く</button><p class="meta">図面や現物の写真に、矢印・丸・文字・番号・寸法を書き込めます。写真は長い辺1600pxに縮めて入れます。</p></div><input type="file" id="fFile" accept="image/*" hidden>`;
+      h += `<div class="figstart"><button class="pri" id="fPhoto">📷 写真を撮る・選ぶ</button><button id="fBlank">白紙に描く</button><button id="fWire">🤖 配線図から表を作る（AI）</button><p class="meta">図面や現物の写真に、矢印・丸・文字・番号・寸法を書き込めます。写真は長い辺1600pxに縮めて入れます。</p></div><input type="file" id="fFile" accept="image/*" hidden>`;
     } else {
       h += `<div class="ftools">${FIG_TOOLS.map(([v, l]) => `<button class="sm" data-ft="${v}" aria-pressed="${F.tool === v}">${l}</button>`).join('')}</div>
       <div class="ftools">${FIG_COLORS.map(([c, l]) => `<button class="sm sw" data-fc="${c}" aria-pressed="${F.color === c}" aria-label="${l}"><span style="background:${c}"></span>${l}</button>`).join('')}<span class="fsep"></span>${['細', '中', '太'].map((l, i) => `<button class="sm" data-fw="${i + 1}" aria-pressed="${F.lw === i + 1}">線${l}</button>`).join('')}${['小', '中', '大'].map((l, i) => `<button class="sm" data-fs="${i + 1}" aria-pressed="${F.fs === i + 1}">字${l}</button>`).join('')}</div>
       <div class="ftools"><button class="sm" id="fUndo"${F.hist.length ? '' : ' disabled'}>↶ 元に戻す</button><button class="sm danger" id="fDel"${F.sel >= 0 ? '' : ' disabled'}>選んだものを消す</button>${F.sel >= 0 && ['text', 'dim'].includes((D.objs[F.sel] || {}).t) ? '<button class="sm" id="fEdT">文字を直す</button>' : ''}${F.sel >= 0 && (D.objs[F.sel] || {}).t === 'tbl' ? '<button class="sm pri" id="tbTx">表の文字を入れる</button><button class="sm" data-tbr="1">＋行</button><button class="sm" data-tbr="0">－行</button><button class="sm" data-tbc="1">＋列</button><button class="sm" data-tbc="0">－列</button>' : ''}${F.crop ? '<button class="sm pri" id="fCropGo">この範囲で切り取る</button>' : ''}<button class="sm" id="fRe">${D.base ? '写真を変える' : '写真を入れる'}</button></div>
       <div class="cvwrap"><canvas id="fCv"></canvas></div><p class="meta">${{ sel: '書いたものをタップで選び、ドラッグで動かします。四角・丸・表は右下の■で大きさを変えます。表は中の線をドラッグで幅・高さ、選んだ表のマスをタップで文字。', arrow: 'ドラッグで矢印を引きます（指を離した所が矢じり）。', line: 'ドラッグで線を引きます。', dim: 'ドラッグで寸法線を引くと、寸法の文字を聞きます。', ell: 'ドラッグで丸を描きます。', rect: 'ドラッグで四角を描きます。', tbl: 'ドラッグで表を置く範囲を囲むと、行と列の数を聞きます。置いた表は「選ぶ・動かす」で、右下の■で大きさ、中の線で列の幅・行の高さを変えられます。もう一度タップしたマスに文字を入れられます。', text: '文字を置きたい所をタップします。', num: 'タップした所に①②③…と順に番号を置きます。', crop: '残したい範囲をドラッグで囲み、「この範囲で切り取る」を押します。' }[F.tool]}</p><input type="file" id="fFile" accept="image/*" hidden>`;
     }
-  } else h += figTableEditor();
+  }
   h += `<div class="box figout"><label class="f" for="fTitle">名前（ページには出ません。一覧での見分け用）</label><input type="text" id="fTitle" value="${esc(src.title || '')}" placeholder="例：カラーの向き、トルク記録">
   <div class="fopt"><span>幅</span>${[100, 75, 50].map(v => `<label class="wopt"><input type="radio" name="fpct" value="${v}"${src.pct === v ? ' checked' : ''}><span>${v === 100 ? 'ページの幅' : v + '%'}</span></label>`).join('')}</div>
   <div class="fopt"><span>位置</span>${[['center', '中央'], ['left', '左寄せ']].map(([v, l]) => `<label class="wopt"><input type="radio" name="falign" value="${v}"${src.align === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
@@ -190,7 +265,6 @@ function renderFig() {
 }
 function bindFig() {
   const F = S.fig, src = F.src, D = src.draw;
-  for (const b of document.querySelectorAll('[data-fk]')) b.onclick = () => { src.kind = b.dataset.fk; renderFig(); };
   $('#fTitle').oninput = e => { src.title = e.target.value; };
   for (const r of document.querySelectorAll('[name=fpct]')) r.onchange = () => { src.pct = +r.value; };
   for (const r of document.querySelectorAll('[name=falign]')) r.onchange = () => { src.align = r.value; };
@@ -199,12 +273,12 @@ function bindFig() {
   if ($('#fPhoto')) $('#fPhoto').onclick = () => $('#fFile').click();
   if ($('#fBlank')) $('#fBlank').onclick = () => { D.blank = true; D.base = null; F.img = null; D.W = 1200; D.H = 800; renderFig(); };
   if ($('#fRe')) $('#fRe').onclick = () => $('#fFile').click();
-  if (src.kind === 'table') return bindTableEditor();
+  if ($('#fWire')) $('#fWire').onclick = () => { F.wire = { imgs: [], memo: '', chk: true }; F.color = '#111111'; F.lw = 1; renderFig(); };
   if (!$('#fCv')) return;
   for (const b of document.querySelectorAll('[data-ft]')) b.onclick = () => { F.tool = b.dataset.ft; F.crop = null; if (F.tool !== 'sel') F.sel = -1; renderFig(); };
   for (const b of document.querySelectorAll('[data-fc]')) b.onclick = () => { F.color = b.dataset.fc; if (F.sel >= 0) { figPush(); D.objs[F.sel].c = F.color; } renderFig(); };
   for (const b of document.querySelectorAll('[data-fw]')) b.onclick = () => { F.lw = +b.dataset.fw; if (F.sel >= 0) { figPush(); D.objs[F.sel].lw = F.lw; } renderFig(); };
-  for (const b of document.querySelectorAll('[data-fs]')) b.onclick = () => { F.fs = +b.dataset.fs; if (F.sel >= 0) { figPush(); D.objs[F.sel].fs = F.fs; } renderFig(); };
+  for (const b of document.querySelectorAll('[data-fs]')) b.onclick = () => { F.fs = +b.dataset.fs; if (F.sel >= 0) { figPush(); D.objs[F.sel].fs = F.fs; delete D.objs[F.sel].fz; } renderFig(); };
   $('#fUndo').onclick = figUndo;
   $('#fDel').onclick = () => { if (F.sel < 0) return; figPush(); D.objs.splice(F.sel, 1); F.sel = -1; renderFig(); };
   if ($('#fEdT')) $('#fEdT').onclick = async () => { const o = D.objs[F.sel]; const s = await askText(o.t === 'dim' ? '寸法の文字' : '文字', o.s || ''); if (s == null) return; figPush(); o.s = s; renderFig(); };
@@ -271,61 +345,21 @@ async function figCrop() {
   F.crop = null; F.tool = 'arrow'; await figLoadBase(D.base); renderFig();
 }
 
-/* ---- 表エディタ ---- */
-function figTableEditor() {
-  const F = S.fig, T = F.src.table; const nc = T.colW.length;
-  let h = `<div class="ftools"><button class="sm" id="tRowA">＋行</button><button class="sm" id="tRowD">－行</button><button class="sm" id="tColA">＋列</button><button class="sm" id="tColD">－列</button><span class="fsep"></span><button class="sm" id="tSel" aria-pressed="${!!F.tselMode}">${F.tselMode ? '✓ マスを選び中' : 'マスを選ぶ'}</button></div>`;
-  if (F.tselMode) h += `<div class="ftools"><button class="sm" id="tMerge"${F.tsel.size > 1 ? '' : ' disabled'}>結合</button><button class="sm" id="tSplit"${F.tsel.size ? '' : ' disabled'}>結合を解く</button>${[['', 'なし'], ['#ccf2ff', '水色'], ['#fff3b0', '黄'], ['#e6e6e6', '灰']].map(([c, l]) => `<button class="sm sw" data-tf="${c}"${F.tsel.size ? '' : ' disabled'}><span style="background:${c || '#fff'}"></span>${l}</button>`).join('')}<button class="sm" data-ta="left"${F.tsel.size ? '' : ' disabled'}>左</button><button class="sm" data-ta="center"${F.tsel.size ? '' : ' disabled'}>中央</button><button class="sm" data-tb="1"${F.tsel.size ? '' : ' disabled'}>太字</button></div>`;
-  h += `<div class="ftools"><label class="opt" style="min-height:40px"><input type="checkbox" id="tHead"${T.head ? ' checked' : ''}> 1行目を見出しにする</label><span class="fsep"></span>${[['s', '字小'], ['m', '字中'], ['l', '字大']].map(([v, l]) => `<button class="sm" data-tfs="${v}" aria-pressed="${T.fs === v}">${l}</button>`).join('')}${[['s', '行低'], ['m', '行中'], ['l', '行高']].map(([v, l]) => `<button class="sm" data-trh="${v}" aria-pressed="${T.rowH === v}">${l}</button>`).join('')}</div>`;
-  h += `<p class="meta">列の幅：数字が大きいほど広くなります（1〜12）。</p><div class="twrap"><table class="ted"><thead><tr>${T.colW.map((w, j) => `<th><input type="number" min="1" max="12" value="${w}" data-cw="${j}" aria-label="${j + 1}列目の幅"></th>`).join('')}</tr></thead><tbody>`;
-  const sum = T.colW.reduce((a, b) => a + b, 0);
-  T.rows.forEach((r, i) => { h += '<tr>'; r.forEach((cell, j) => { if (cell.hide) return; const sel = F.tsel.has(i + ':' + j); h += `<td${cell.cs > 1 ? ` colspan="${cell.cs}"` : ''}${cell.rs > 1 ? ` rowspan="${cell.rs}"` : ''} class="${sel ? 'tsel' : ''}${T.head && i === 0 ? ' th' : ''}" style="${cell.f ? `background:${cell.f};` : ''}" data-ij="${i}:${j}">${F.tselMode ? `<div class="tv">${esc(cell.v || '')}</div>` : `<textarea rows="1" data-ij="${i}:${j}">${esc(cell.v || '')}</textarea>`}</td>`; }); h += '</tr>'; });
-  h += `</tbody></table></div><p class="meta">表の見本（実際に入る絵）：</p><div class="tprev"><img id="tImg" alt="表の見本"></div>`;
-  return h.replace('<table class="ted">', `<table class="ted"><colgroup>${T.colW.map(w => `<col style="width:${(w / sum * 100).toFixed(1)}%">`).join('')}</colgroup>`);
-}
-function bindTableEditor() {
-  const F = S.fig, T = F.src.table; const re = () => renderFig();
-  const prev = () => { const c = tableCanvas(T); $('#tImg').src = c.toDataURL('image/png'); }; prev();
-  const nc = () => T.colW.length;
-  const normalize = () => { for (const r of T.rows) for (const c of r) { c.hide = false; } T.rows.forEach((r, i) => r.forEach((c, j) => { if (c.cs > 1 || c.rs > 1) { c.cs = Math.min(c.cs || 1, nc() - j); c.rs = Math.min(c.rs || 1, T.rows.length - i); for (let a = i; a < i + (c.rs || 1); a++) for (let b = j; b < j + (c.cs || 1); b++) if (a !== i || b !== j) T.rows[a][b].hide = true; } })); };
-  $('#tRowA').onclick = () => { figPush(); const last = T.rows[T.rows.length - 1]; T.rows.push(Array.from({ length: nc() }, (_, j) => ({ v: j === 0 && /^\d+$/.test((last[0] || {}).v || '') ? String(+last[0].v + 1) : '' }))); normalize(); re(); };
-  $('#tRowD').onclick = () => { if (T.rows.length <= 1) return; figPush(); T.rows.pop(); normalize(); re(); };
-  $('#tColA').onclick = () => { if (nc() >= 12) return; figPush(); T.colW.push(2); T.rows.forEach(r => r.push({ v: '' })); normalize(); re(); };
-  $('#tColD').onclick = () => { if (nc() <= 1) return; figPush(); T.colW.pop(); T.rows.forEach(r => r.pop()); normalize(); re(); };
-  $('#tSel').onclick = () => { F.tselMode = !F.tselMode; F.tsel = new Set(); re(); };
-  $('#tHead').onchange = e => { T.head = e.target.checked; re(); };
-  for (const b of document.querySelectorAll('[data-tfs]')) b.onclick = () => { T.fs = b.dataset.tfs; re(); };
-  for (const b of document.querySelectorAll('[data-trh]')) b.onclick = () => { T.rowH = b.dataset.trh; re(); };
-  for (const i of document.querySelectorAll('[data-cw]')) i.onchange = () => { T.colW[+i.dataset.cw] = Math.max(1, Math.min(12, +i.value || 1)); re(); };
-  for (const t of document.querySelectorAll('textarea[data-ij]')) { const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }; fit(); t.oninput = () => { const [i, j] = t.dataset.ij.split(':').map(Number); T.rows[i][j].v = t.value; fit(); clearTimeout(t._h); t._h = setTimeout(prev, 300); }; }
-  if (F.tselMode) for (const td of document.querySelectorAll('td[data-ij]')) td.onclick = () => { const k = td.dataset.ij; F.tsel.has(k) ? F.tsel.delete(k) : F.tsel.add(k); re(); };
-  const selCells = () => [...F.tsel].map(k => k.split(':').map(Number));
-  if ($('#tMerge')) $('#tMerge').onclick = () => {
-    const s = selCells(); const i1 = Math.min(...s.map(x => x[0])), i2 = Math.max(...s.map(x => x[0] + (T.rows[x[0]][x[1]].rs || 1) - 1)), j1 = Math.min(...s.map(x => x[1])), j2 = Math.max(...s.map(x => x[1] + (T.rows[x[0]][x[1]].cs || 1) - 1));
-    figPush(); const txt2 = []; for (let a = i1; a <= i2; a++) for (let b = j1; b <= j2; b++) { const c = T.rows[a][b]; if (c.v && !c.hide) txt2.push(c.v); c.cs = 1; c.rs = 1; if (a !== i1 || b !== j1) c.v = ''; }
-    const c0 = T.rows[i1][j1]; c0.v = txt2.join('\n'); c0.cs = j2 - j1 + 1; c0.rs = i2 - i1 + 1; normalize(); F.tsel = new Set(); re();
-  };
-  if ($('#tSplit')) $('#tSplit').onclick = () => { figPush(); for (const [i, j] of selCells()) { const c = T.rows[i][j]; c.cs = 1; c.rs = 1; } normalize(); F.tsel = new Set(); re(); };
-  for (const b of document.querySelectorAll('[data-tf]')) b.onclick = () => { figPush(); for (const [i, j] of selCells()) T.rows[i][j].f = b.dataset.tf || null; re(); };
-  for (const b of document.querySelectorAll('[data-ta]')) b.onclick = () => { figPush(); for (const [i, j] of selCells()) T.rows[i][j].al = b.dataset.ta; re(); };
-  for (const b of document.querySelectorAll('[data-tb]')) b.onclick = () => { figPush(); const on = !selCells().every(([i, j]) => T.rows[i][j].b); for (const [i, j] of selCells()) T.rows[i][j].b = on; re(); };
-}
-
 /* ---- ページに入れる ---- */
 async function figInsert() {
   const F = S.fig, src = F.src; const p = pageByKey(F.key); if (!p) { toast('ページが見つかりません'); return; }
   let cv, ext;
-  if (src.kind === 'table') { cv = tableCanvas(src.table); ext = 'png'; }
-  else { if (!src.draw.base && !src.draw.blank) { toast('写真を選ぶか、白紙を選んでください'); return; } cv = document.createElement('canvas'); paintDraw(cv, src.draw, F.img, {}); ext = src.draw.base ? 'jpeg' : 'png'; }
+  if (!src.draw.base && !src.draw.blank) { toast('写真を選ぶか、白紙を選んでください'); return; }
+  cv = document.createElement('canvas'); paintDraw(cv, src.draw, F.img, {}); ext = src.draw.base ? 'jpeg' : 'png';
   const data = ext === 'png' ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.85);
-  const meta = { id: src.id, kind: src.kind, title: src.title || '', pct: src.pct, align: src.align }; if (src.kind === 'table') meta.table = src.table;
+  const meta = { id: src.id, kind: 'draw', title: src.title || '', pct: src.pct, align: src.align };
   const fig = { w: cv.width, h: cv.height, pct: src.pct, align: src.align, ext, data, name: 'CS_FIG_' + src.id, descr: 'CSFIG:' + JSON.stringify(meta) };
   let srcSaved = true; try { await DB.put('fig:' + src.id, JSON.parse(JSON.stringify({ ...src, flattened: false }))); } catch (e) { console.error(e); srcSaved = false; }
   S.view = 'page'; S.mode = 'items';
   if (F.name) await run({ t: 'repFig', key: key(p), name: F.name, fig }, { kind: '図変更' });
   else await run({ t: 'addFig', key: key(p), fig }, { kind: '図追加' });
   S.fig = null; render();
-  if (!srcSaved && src.kind !== 'table') await modal({ title: '元データを保存できませんでした', body: '<p>図はページに入りましたが、あとで矢印などを動かして直すための元データを、この端末に保存できませんでした（空き容量が足りない可能性があります）。直すときは、貼った絵の上から書き足す形になります。</p>', buttons: ['|', { label: 'わかった', cls: 'pri' }] });
+  if (!srcSaved) await modal({ title: '元データを保存できませんでした', body: '<p>図はページに入りましたが、あとで矢印などを動かして直すための元データを、この端末に保存できませんでした（空き容量が足りない可能性があります）。直すときは、貼った絵の上から書き足す形になります。</p>', buttons: ['|', { label: 'わかった', cls: 'pri' }] });
   else toast(F.name ? '図・表を入れ直しました' : '図・表を入れました');
 }
 function b64bytes(dataUrl) { const b = atob(dataUrl.split(',')[1]); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }

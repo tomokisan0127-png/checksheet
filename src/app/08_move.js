@@ -134,12 +134,12 @@ function bindDrag() {
   };
 }
 
-/* ---- ページの中に簡易表を入れる ---- */
+/* ---- ページの中の簡易表（前に入れた物の表示・編集・削除。新しく入れる機能は外した）と図 ---- */
 function inlineTablesHtml(p) {
   if (!p.tables || !p.tables.length) return '';
   const b = S.bk, sh = p.sheet;
   return p.tables.map(t => {
-    if (t.kind === 'fig') { const { pic, meta } = figThumb(p, t); return `<div class="tblc figc"><div class="h"><span class="badge lo">${meta.kind === 'table' ? '表（絵）' : '図'}</span><b>${esc(meta.title || '（名前なし）')}</b></div>${pic ? `<img class="fthumb" alt="" data-media="${esc(pic.media)}">` : ''}<div class="acts"><button class="sm" data-fe="${t.r1}">✎ 直す</button><button class="sm danger" data-fd="${esc(t.name)}">消す</button></div></div>`; }
+    if (t.kind === 'fig') { const { pic, meta } = figThumb(p, t); return `<div class="tblc figc"><div class="h"><span class="badge lo">図</span><b>${esc(meta.title || '（名前なし）')}</b></div>${pic ? `<img class="fthumb" alt="" data-media="${esc(pic.media)}">` : ''}<div class="acts"><button class="sm" data-fe="${t.r1}">✎ 直す</button><button class="sm danger" data-fd="${esc(t.name)}">消す</button></div></div>`; }
     const title = String(b.val(sh, t.r1 + 1, t.c1) || '').replace(/^■\s*/, '');
     const heads = []; for (let c = t.c1; c <= t.c2; c++) { const v = b.val(sh, t.r1 + 2, c); if (v) heads.push(v); }
     const n = t.r2 - t.r1 - 2;
@@ -149,27 +149,9 @@ function inlineTablesHtml(p) {
 function bindInlineTables(p) {
   for (const b of document.querySelectorAll('[data-tg]')) b.onclick = () => { S.mode = 'grid'; S.gridRow = +b.dataset.tg; renderPage(); };
   for (const b of document.querySelectorAll('[data-td]')) b.onclick = async () => { if (!(await ask('簡易表を消す', 'この簡易表を、入っている値ごと消します。', '消す', 'danger'))) return; await run({ t: 'delInline', key: key(p), name: b.dataset.td }, { kind: '簡易表削除' }); toast('簡易表を消しました'); };
-  if ($('#addTbl')) $('#addTbl').onclick = () => inlineTableDialog(p);
+  if ($('#addWire')) $('#addWire').onclick = () => openWire(p);
   if ($('#addFig')) $('#addFig').onclick = () => openFig(p);
   for (const b of document.querySelectorAll('[data-fe]')) b.onclick = () => { const t = p.tables.find(x => x.r1 === +b.dataset.fe); if (t) openFig(p, t); };
   for (const b of document.querySelectorAll('[data-fd]')) b.onclick = async () => { if (!(await ask('図・表を消す', 'この図・表をページから消します。', '消す', 'danger'))) return; await run({ t: 'delFig', key: key(p), name: b.dataset.fd }, { kind: '図削除' }); toast('消しました'); };
   fillMedia(document.getElementById('main'));
-}
-async function inlineTableDialog(p) {
-  const C = p.cols; const cs = Object.values(C).filter(Boolean); const m = Math.max(...cs) - Math.min(...cs) + 1;
-  const presets = { 測定記録: 'No\n測定箇所\n基準値\n実測値\n確認', IOチェック: 'No\n名称\n機器番号\n入力\n出力\n確認', 部品・製番記録: 'No\n部品名\n品番\n製番・ロット\n確認', トルク記録: 'No\n締付箇所\n規定トルク\n実測\n確認' };
-  const body = `<label class="f">ひな形</label><div class="chips" id="tblPre">${Object.keys(presets).map(k => `<button type="button" class="sm" data-pre="${esc(k)}">${esc(k)}</button>`).join('')}</div>
-  ${fld('表の名前（表の上に「■ 名前」と入ります）', 'title', '測定記録', false)}
-  ${fld(`列の見出し（1行に1つ。このページは${m}列なので${m}個まで）`, 'heads', presets['測定記録'])}
-  <label class="f" for="f_rows">行数</label><input type="text" inputmode="numeric" id="f_rows" name="rows" value="5">
-  <p class="meta">チェック項目のいちばん下に入ります。列の幅は変えず、見出しの数に合わせてセルをつなげます。「No」列には1から番号が入ります。表を入れたあとも、チェック項目の追加は表の上に入ります。ページが長くなると、印刷が2枚になることがあります（プレビューで確認できます）。</p>`;
-  const pr = modal({ title: 'このページに簡易表を入れる', body, buttons: ['|', { label: 'やめる', value: null }, { label: '入れる', value: 'ok', cls: 'pri' }] });
-  for (const b of document.querySelectorAll('[data-pre]')) b.onclick = () => { $('#f_heads').value = presets[b.dataset.pre]; $('#f_title').value = b.dataset.pre; };
-  const r = await pr; if (r.v !== 'ok') return;
-  const heads = (r.data.heads || '').split(/\r?\n|[,、]/).map(x => x.trim()).filter(Boolean); const rows = parseInt((r.data.rows || '').normalize('NFKC'), 10);
-  if (!heads.length) { toast('列の見出しを1つ以上入れてください'); return; }
-  if (heads.length > m) { toast(`見出しは${m}個までです`); return; }
-  if (!(rows > 0)) { toast('行数を数字で入れてください'); return; }
-  await run({ t: 'addInline', key: key(p), title: (r.data.title || '').trim() || '記録', headers: heads, rows: Math.min(rows, 100) }, { kind: '簡易表追加' });
-  toast('簡易表を入れました');
 }
