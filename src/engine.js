@@ -838,7 +838,8 @@ class CheckBook {
     const ents = tsh ? this.tocEntries(toc).filter(e => e.no != null) : [];
     const used = new Set(); const take = f => { const e = ents.find(x => !used.has(x) && f(x)); if (e) used.add(e); return e || null; };
     // ページ：タブの順番（＝this.pages の順番）で集める。並びは下で、今の目次の番号を優先して決める
-    let ps = this.pages.filter(p => p.cover === cover && !p.example && p.pn && !p.lead);
+    // 工程名が空で番号も出ていないページ（同じシートの2枚目以降など）は、目次に載せられないので数えない
+    let ps = this.pages.filter(p => p.cover === cover && !p.example && p.pn && !p.lead && (String(this.title(p) || '').trim() || /^\d+$/.test(String(this.pageNo(p) || ''))));
     const ent = new Map();
     if (tsh) {
       for (const p of ps) { const t = this.title(p); const e = take(x => x.title === t); if (e) ent.set(p, e); }
